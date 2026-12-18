@@ -1,5 +1,6 @@
 # Build the family page and publish it to GitHub Pages.
-# Runs on every push to main, every 30 minutes (to refresh the Today tiles and News), and by hand.
+# Fallback copy of the page. The droplet serves home.jrflab.dev; this runs on every push to main and by hand.
+# (The 30-minute schedule was removed at the cutover: the droplet refreshes the Today tiles and News itself.)
 # Feed keys are repository secrets (Settings > Secrets and variables > Actions):
 #   TICKETMASTER_KEY  events tile; leave unset to hide the tile
 #   NASA_API_KEY      optional; DEMO_KEY is used when unset
@@ -8,8 +9,6 @@ name: Pages
 on:
   push:
     branches: [main]
-  schedule:
-    - cron: "7,37 * * * *"
   workflow_dispatch:
 
 permissions:
