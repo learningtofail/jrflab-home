@@ -27,6 +27,10 @@ class BuildTest(unittest.TestCase):
         change(data)
         path.write_text(yaml.safe_dump(data, sort_keys=False))
 
+    def only(self, *ids):
+        """Publish exactly these cards, whatever the real catalogue says."""
+        self.edit("catalogue.yaml", lambda d: [s.update(published=s["id"] in ids) for s in d["services"]])
+
     def run_build(self, **kwargs):
         return build.build(self.content, self.tmp / "dist", today=dt.date(2026, 12, 12), **kwargs)
 
@@ -41,6 +45,7 @@ class BuildTest(unittest.TestCase):
         return [s["id"] for g in self.data()["groups"] for s in g["services"]]
 
     def test_published_cards_only(self):
+        self.only("seerr", "immich")
         self.assertEqual(self.run_build(), [])
         self.assertIn("seerr", self.ids())
         self.assertNotIn("jellyfin", self.ids())
@@ -67,6 +72,7 @@ class BuildTest(unittest.TestCase):
         self.assertNotIn("<script>x", self.home())
 
     def test_page_ships_only_the_icons_it_uses(self):
+        self.only("seerr", "immich")
         self.assertEqual(self.run_build(), [])
         icons = sorted(p.name for p in (self.tmp / "dist" / "home" / "icons").iterdir())
         self.assertEqual(icons, ["immich.svg", "seerr.svg"])
@@ -97,6 +103,7 @@ class BuildTest(unittest.TestCase):
         self.assertIn('http-equiv="Content-Security-Policy" content="default-src \'self\'', self.home())
 
     def test_status_map_is_written_beside_the_site_not_inside_it(self):
+        self.only("seerr", "immich")
         self.assertEqual(self.run_build(), [])
         dist = self.tmp / "dist"
         data = json.loads((dist / "status-map.json").read_text())
@@ -141,6 +148,7 @@ class BuildTest(unittest.TestCase):
         return (self.tmp / "dist" / "home" / f"app-{sid}.html").read_text(encoding="utf-8")
 
     def test_every_published_card_gets_an_app_page_and_unpublished_do_not(self):
+        self.only("seerr", "immich")
         self.assertEqual(self.run_build(), [])
         home = self.tmp / "dist" / "home"
         self.assertTrue((home / "app-seerr.html").exists())

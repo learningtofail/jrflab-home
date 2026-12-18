@@ -32,7 +32,7 @@ travels as a `<meta>` tag (without `frame-ancestors`, which only works as a head
 The page is moving from GitHub Pages to the off-site droplet. Install files, units, the Caddy block and the push-key runbook are in `ops/droplet/`; `README.md` there is the runbook. `build.py` also writes `dist/status-map.json` (card id to `published`), which the droplet's status writer reads to drop any card that is not published. It is never served. The checker ties its own checks to cards in its private inventory (`cards = ["seerr"]`), so no address, port or host name is ever committed here.
 
 ## Publish a card
-Seerr and Immich are published. For each other service, open its address on a phone on Wi-Fi
+All nine cards are published. For a new service, open its address on a phone on Wi-Fi
 and over Tailscale, then set `published: true` in `content/catalogue.yaml`.
 
 ## App pages

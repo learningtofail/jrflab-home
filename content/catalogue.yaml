@@ -19,7 +19,7 @@ services:
     monogram: J
     logo: jellyfin
     access: Home or Tailscale
-    published: false
+    published: true
     url: https://jellyfin.jrflab.dev
     description: Watch movies, shows and live TV.
     at_home: Wi-Fi
@@ -38,7 +38,7 @@ services:
     monogram: Nd
     logo: navidrome
     access: Home or Tailscale
-    published: false
+    published: true
     url: https://navidrome.jrflab.dev
     description: Listen to the household music and playlists.
     at_home: Wi-Fi
@@ -56,7 +56,7 @@ services:
     monogram: A
     logo: audiobookshelf
     access: Home or Tailscale
-    published: false
+    published: true
     url: https://audiobookshelf.jrflab.dev
     description: Listen to podcasts.
     at_home: Wi-Fi
@@ -74,7 +74,7 @@ services:
     monogram: Kv
     logo: kavita
     access: Home or Tailscale
-    published: false
+    published: true
     url: https://kavita.jrflab.dev
     description: Read books, comics and manga.
     at_home: Wi-Fi
@@ -92,7 +92,7 @@ services:
     monogram: M
     logo: miniflux
     access: Home or Tailscale
-    published: false
+    published: true
     url: https://miniflux.jrflab.dev
     description: Read news feeds in one place.
     at_home: Wi-Fi
@@ -111,7 +111,7 @@ services:
     logo: karakeep
     logo_plate: dark
     access: Home or Tailscale
-    published: false
+    published: true
     url: https://karakeep.jrflab.dev
     description: Save bookmarks and read them later.
     at_home: Wi-Fi
@@ -129,7 +129,7 @@ services:
     monogram: C
     logo: nextcloud
     access: Home or Tailscale
-    published: false
+    published: true
     url: https://cloud.jrflab.dev
     description: Keep and share family files, calendar and contacts.
     at_home: Wi-Fi
