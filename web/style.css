@@ -330,3 +330,26 @@ li { overflow-wrap:anywhere; }
   .sheet h1 { font-size:15pt; } .sheet h2 { font-size:12pt; margin:.6rem 0 .2rem; } .sheet h3 { font-size:11pt; margin:.4rem 0 .1rem; }
   .columns { columns:2; }
 }
+
+/* ── App pages ── */
+.app-head { display:flex; flex-wrap:wrap; gap:8px 16px; align-items:flex-start; }
+.app-head .titles { flex:1; min-width:220px; }
+.app-head h1 { margin:0 0 4px; }
+.app-head .titles p { margin:0; color:var(--muted); }
+.app-head .hint { flex-basis:100%; margin:0; }
+.gate { display:grid; gap:12px; }
+.gate h2 { margin-bottom:0; }
+.gate details { border:1px solid var(--line); border-radius:var(--radius-md); background:var(--surface-2); padding:12px 14px; }
+.gate details[open] { background:var(--surface); }
+.gate-body { margin-top:14px; }
+.gate-body h3 { margin-top:20px; }
+.gate-body code { padding:2px 6px; border-radius:6px; background:var(--surface-2); }
+.picks { list-style:none; margin:8px 0 0; padding:0; display:grid; gap:10px; }
+.pick { border:1px solid var(--line); border-radius:var(--radius-md); background:var(--surface); padding:12px 14px; }
+.pick.is-pick { border-color:var(--plum); }
+.pick h4 { margin:0 0 4px; font-size:16px; }
+.pick p { margin:2px 0; font-size:14px; color:var(--muted); }
+.pick p:last-child { margin-top:10px; }
+.app-page dl { display:grid; grid-template-columns:auto 1fr; gap:6px 16px; margin:14px 0 0; padding:12px 14px; border-radius:var(--radius-md); background:var(--surface-2); font-size:14px; }
+.app-page dt { color:var(--muted); }
+.app-page dd { margin:0; }

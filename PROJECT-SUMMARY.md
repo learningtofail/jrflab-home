@@ -30,14 +30,14 @@ Light theme by default. Each reader can switch to dark, and the choice stays on 
 
 | Part | What it does |
 |---|---|
-| `content/*.yaml` | The content: the app catalogue, help text, changelog and feed sources |
+| `content/*.yaml` | The content: the app catalogue, per-app page detail (`apps.yaml`), help text, changelog and feed sources |
 | `build.py` | Python, with PyYAML as the only dependency. It writes `dist/home`: an HTML page with the content embedded as JSON, plus CSS, JS, icons and fonts. The build fails if internal host names or private IP addresses would leak into the page |
 | `web/js/*.js` | Plain ES modules, no framework and no bundler. They draw the launcher, search, status, Today tiles and weather art in the browser |
 | `web/style.css` | All styles, built on design tokens (CSS custom properties) that match the design system |
 | `web/icons/`, `web/fonts/` | App icons, and the self-hosted fonts (Archivo, Atkinson Hyperlegible and JetBrains Mono, under the SIL OFL), with credits |
 | `feeds/fetch_feeds.py` | Fetches every Today source and writes `status/feed.json`, plus images in `status/media/`. Each source has its own cache time (`ttl_minutes`) and hide-after age (`max_age_minutes`) |
 | `preview.py` | A local preview with made-up status and feed data, at http://127.0.0.1:8780/ |
-| `tests/` | 41 unittest tests: the build, the leak check, the feeds and the preview |
+| `tests/` | 47 unittest tests: the build, the leak check, the feeds and the preview |
 
 **Security:** the Content Security Policy (CSP) is `default-src 'self'`, set in a `<meta>` tag because GitHub Pages can't send headers. The browser never calls outside services. The fetcher downloads everything, images included, ahead of time.
 

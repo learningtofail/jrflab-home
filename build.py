@@ -87,6 +87,30 @@ def validate(catalogue, changelog):
     return errors
 
 
+def validate_apps(apps, service_ids):
+    errors = []
+    for sid, entry in (apps or {}).items():
+        if sid not in service_ids:
+            errors.append(f"apps.yaml: unknown service {sid}")
+            continue
+        if not str(entry.get("about", "")).strip():
+            errors.append(f"apps.yaml {sid}: missing about")
+        listed = entry.get("apps") or []
+        picks = [a for a in listed if a.get("pick")]
+        if listed and len(picks) != 1:
+            errors.append(f"apps.yaml {sid}: exactly one app must have pick: true")
+        for app in listed:
+            for field in ("name", "where", "why", "store"):
+                if not str(app.get(field, "")).strip():
+                    errors.append(f"apps.yaml {sid}: an app is missing {field}")
+            if not str(app.get("store", "")).startswith("https://"):
+                errors.append(f"apps.yaml {sid} {app.get('name', '?')}: store must start with https://")
+        more = entry.get("more_apps")
+        if more and not str(more.get("url", "")).startswith("https://"):
+            errors.append(f"apps.yaml {sid}: more_apps url must start with https://")
+    return errors
+
+
 def leaks(folder, allowed):
     """Family pages must not name hosts or show internal addresses."""
     found = []
@@ -145,7 +169,7 @@ def site_data(catalogue, changelog, helpdoc, services, today):
     for category in catalogue["categories"]:
         members = [{
             "id": s["id"], "name": s["name"], "logo": s.get("logo"), "plate": s.get("logo_plate", "light"), "monogram": str(s["monogram"]),
-            "url": s["url"], "description": s["description"], "access": s["access"],
+            "url": s["url"], "page": f"app-{s['id']}.html", "description": s["description"], "access": s["access"],
             "at_home": s["at_home"], "away": s["away"], "needs": s["needs"],
             "setup": [str(x) for x in s["setup"]], "changed": changed.get(s["id"]),
         } for s in services if s["category"] == category]
@@ -154,7 +178,7 @@ def site_data(catalogue, changelog, helpdoc, services, today):
     recent = sorted((e for e in entries if (today - e["date"]).days <= 90), key=lambda e: e["date"], reverse=True)
     changes = [{"date": e["date"].isoformat(), "service": names.get(e["service"], "All services"),
                 "type": e["type"], "what": str(e["what"]), "action": str(e["action"])} for e in recent]
-    return {"version": 1, "web_search": catalogue["web_search"], "contact": helpdoc["contact"],
+    return {"version": 1, "web_search": catalogue["web_search"], "contact": helpdoc["contact"], "contact_mail": helpdoc["contact_mail"],
             "groups": groups, "changes": changes}
 
 
@@ -178,10 +202,74 @@ def copy_fonts(out):
     shutil.copytree(ROOT / "web" / "fonts", out / "fonts")
 
 
-def build_home(catalogue, changelog, helpdoc, out, show_all, today):
+def mail_span(mail, label, subject, body="", stamp=False):
+    """A contact link the browser assembles, so no mailto address sits in the page source."""
+    return (f'<span data-mail data-user="{esc(mail["user"])}" data-domain="{esc(mail["domain"])}" '
+            f'data-subject="{esc(subject)}" data-body="{esc(body)}"{" data-stamp" if stamp else ""}>{esc(label)}</span>')
+
+
+def app_icon_html(service):
+    if service.get("logo"):
+        plate = " plate-dark" if service.get("logo_plate", "light") == "dark" else ""
+        return (f'<span class="app-icon app-icon-lg{plate}" aria-hidden="true">'
+                f'<img src="icons/{esc(service["logo"])}.svg" alt="" width="40" height="40"></span>')
+    return f'<span class="app-icon app-icon-lg app-mono mono-{slug(service["category"])}" aria-hidden="true">{esc(service["monogram"])}</span>'
+
+
+def app_body(service, entry, helpdoc):
+    """One page per app: what it is, two ways in, what to do when it fails."""
+    name, mail = service["name"], helpdoc["contact_mail"]
+    examples = "".join(f"<li>{esc(x)}</li>" for x in entry.get("examples") or [])
+    about = f"<p>{esc(entry.get('about') or service['description'])}</p>" + (f"<ul>{examples}</ul>" if examples else "")
+
+    listed = sorted(entry.get("apps") or [], key=lambda a: not a.get("pick"))
+    recommended = ' <span class="tag">Recommended</span>'
+    picks = "".join(
+        f'<li class="pick{" is-pick" if a.get("pick") else ""}"><h4>{esc(a["name"])}'
+        f'{recommended if a.get("pick") else ""}</h4>'
+        f'<p>{esc(a["where"])}</p>' + (f'<p>{esc(a["cost"])}</p>' if a.get("cost") else "")
+        + f'<p>{esc(a["why"])}</p><p><a class="btn" href="{esc(a["store"])}" rel="noopener noreferrer">Get {esc(a["name"])}</a></p></li>'
+        for a in listed)
+    more = entry.get("more_apps")
+    more_html = f'<p><a href="{esc(more["url"])}" rel="noopener noreferrer">{esc(more["label"])}</a></p>' if more else ""
+    apps_html = f'<h3>Install an app</h3><ul class="picks">{picks}</ul>{more_html}' if picks else ""
+    steps = "".join(f"<li>{esc(x)}</li>" for x in service["setup"])
+
+    request_body = f"I would like access to {name}.\nThe email address to use:\n"
+    report_body = (f"App: {name}\nWhat I was trying to do:\nWhat I saw:\nDevice:\n"
+                   "On home Wi-Fi or away:\n")
+    trouble_steps = [helpdoc["app_trouble"][service["access"]], *helpdoc["app_trouble"]["common"],
+                     *(entry.get("extra_trouble") or [])]
+    trouble = "".join(f"<li>{esc(x)}</li>" for x in trouble_steps)
+    return f"""{masthead(home=False)}
+<main class="sheet app-page">
+<header class="app-head">{app_icon_html(service)}
+<div class="titles"><h1>{esc(name)}</h1><p>{esc(service["description"])}</p></div>
+<p class="status" data-status="{esc(service["id"])}" data-state="unknown"><span class="shape" aria-hidden="true"></span><span class="word">Can't check</span></p>
+<p class="hint" data-hint="{esc(service["id"])}">Status is unavailable. Try it.</p></header>
+<section><h2>What it is for</h2>{about}</section>
+<section class="gate"><h2>Get started</h2>
+<details name="gate"><summary class="btn btn-primary">I have an account</summary><div class="gate-body">
+<p>Server address: <code>{esc(service["url"])}</code></p>
+<p><a class="btn btn-primary" href="{esc(service["url"])}">Open {esc(name)} in the browser</a></p>
+{apps_html}
+<h3>First-time setup</h3><ol>{steps}</ol>
+<dl><dt>Works from</dt><dd>{esc(service["access"])}</dd><dt>At home</dt><dd>{esc(service["at_home"])}</dd>
+<dt>Away</dt><dd>{esc(service["away"])}</dd><dt>You need</dt><dd>{esc(service["needs"])}</dd></dl>
+</div></details>
+<details name="gate"><summary class="btn">I need access</summary><div class="gate-body">
+<p>The admin sets up accounts, on home Wi-Fi.</p>
+<p>{mail_span(mail, f"Email the admin to ask for access to {name}", f"Access request: {name}", request_body)}</p>
+</div></details></section>
+<section><h2>If it is not working</h2><ol>{trouble}</ol>
+<p>Still stuck? {mail_span(mail, "Email the admin about this problem", f"Problem with {name}", report_body, stamp=True)}.</p></section>
+</main>"""
+
+
+def build_home(catalogue, changelog, helpdoc, out, show_all, today, apps_doc=None):
     services = [s for s in catalogue["services"] if s["published"] or show_all]
     data = site_data(catalogue, changelog, helpdoc, services, today)
-    fallback = "".join(f'<li><a href="{esc(s["url"])}">{esc(s["name"])}</a> {esc(s["description"])}</li>'
+    fallback = "".join(f'<li><a href="{esc(s["page"])}">{esc(s["name"])}</a> {esc(s["description"])}</li>'
                        for g in data["groups"] for s in g["services"])
     body = f"""{masthead()}
 <main id="app">
@@ -197,18 +285,23 @@ def build_home(catalogue, changelog, helpdoc, out, show_all, today):
         f"<section><h2>{esc(t['title'])}</h2><ul>{''.join(f'<li>{esc(s)}</li>' for s in t['steps'])}</ul></section>"
         for t in helpdoc["topics"])
     setup = "".join(
-        f"<section><h3>{esc(s['name'])}</h3><ul>{''.join(f'<li>{esc(x)}</li>' for x in s['setup'])}</ul></section>"
+        f"<section><h3><a href=\"app-{esc(s['id'])}.html\">{esc(s['name'])}</a></h3><ul>{''.join(f'<li>{esc(x)}</li>' for x in s['setup'])}</ul></section>"
         for s in services)
     report = "".join(f"<li>{esc(r)}</li>" for r in helpdoc["report"])
     body = f"""{masthead(home=False)}
 <main class="sheet">
 <h1>Help and setup</h1>
-<p><strong>{esc(helpdoc['contact'])}</strong> Include:</p><ul>{report}</ul>
+<p><strong><span data-mail data-user="{esc(helpdoc['contact_mail']['user'])}" data-domain="{esc(helpdoc['contact_mail']['domain'])}" data-subject="Home page help">{esc(helpdoc['contact'])}</span></strong> Include:</p><ul>{report}</ul>
 {topics}
 <h2>Set up each app</h2>
 <div class="columns">{setup}</div>
 </main>"""
-    (out / "help.html").write_text(page("Help and setup", body), encoding="utf-8")
+    apps = apps_doc or {}
+    for s in services:
+        (out / f"app-{s['id']}.html").write_text(
+            page(s["name"], app_body(s, apps.get(s["id"]) or {}, helpdoc), '<script type="module" src="js/app.js"></script>\n'),
+            encoding="utf-8")
+    (out / "help.html").write_text(page("Help and setup", body, '<script type="module" src="js/help.js"></script>\n'), encoding="utf-8")
     for asset in ("style.css", "theme.js"):
         shutil.copy(ROOT / "web" / asset, out / asset)
     shutil.copytree(ROOT / "web" / "js", out / "js")
@@ -247,12 +340,13 @@ def build(content, dist, show_all=False, today=None):
     catalogue = load(content / "catalogue.yaml")
     changelog = load(content / "changelog.yaml")
     helpdoc = load(content / "help.yaml")
-    errors = validate(catalogue, changelog)
+    apps = load(content / "apps.yaml") if (content / "apps.yaml").exists() else {}
+    errors = validate(catalogue, changelog) + validate_apps(apps, {s["id"] for s in catalogue.get("services", [])})
     if errors:
         return errors
     if dist.exists():
         shutil.rmtree(dist)
-    build_home(catalogue, changelog, helpdoc, dist / "home", show_all, today or dt.date.today())
+    build_home(catalogue, changelog, helpdoc, dist / "home", show_all, today or dt.date.today(), apps)
     if (content / "admin.yaml").exists():  # kept out of public copies of this project
         build_admin(load(content / "admin.yaml"), dist / "admin")
     errors = leaks(dist / "home", set(helpdoc.get("allowed_addresses", [])))

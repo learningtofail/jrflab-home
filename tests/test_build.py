@@ -71,7 +71,7 @@ class BuildTest(unittest.TestCase):
         icons = sorted(p.name for p in (self.tmp / "dist" / "home" / "icons").iterdir())
         self.assertEqual(icons, ["immich.svg", "seerr.svg"])
         self.assertTrue((self.tmp / "dist" / "home" / "js" / "main.js").exists())
-        self.assertIn('href="https://seerr.jrflab.dev"', self.home())  # no-JS fallback list
+        self.assertIn('href="app-seerr.html"', self.home())  # no-JS fallback list
         self.assertNotIn("Add a service", self.home())  # admin only
 
     def test_fonts_ship_with_licenses_and_every_face_has_a_file(self):
@@ -134,6 +134,67 @@ class BuildTest(unittest.TestCase):
                  "what": "a", "action": "b"}
         self.edit("changelog.yaml", lambda d: d.update(entries=[entry]))
         self.assertEqual(len(self.run_build()), 2)
+
+
+    # ── app pages ──
+    def app_page(self, sid):
+        return (self.tmp / "dist" / "home" / f"app-{sid}.html").read_text(encoding="utf-8")
+
+    def test_every_published_card_gets_an_app_page_and_unpublished_do_not(self):
+        self.assertEqual(self.run_build(), [])
+        home = self.tmp / "dist" / "home"
+        self.assertTrue((home / "app-seerr.html").exists())
+        self.assertTrue((home / "app-immich.html").exists())
+        self.assertFalse((home / "app-jellyfin.html").exists())
+
+    def test_review_build_has_rich_pages_for_jellyfin_and_navidrome(self):
+        self.assertEqual(self.run_build(show_all=True), [])
+        jelly = self.app_page("jellyfin")
+        self.assertLess(jelly.index("Moonfin"), jelly.index("Jellyfin for Android TV"))
+        self.assertIn("Recommended", jelly)
+        music = self.app_page("navidrome")
+        self.assertLess(music.index("subtracks"), music.index("Symfonium"))
+        self.assertIn("com.subtracks", music)
+        self.assertIn("https://www.navidrome.org/apps/", music)
+
+    def test_app_page_has_two_choices_and_no_address_before_the_click(self):
+        self.assertEqual(self.run_build(), [])
+        page = self.app_page("seerr")
+        self.assertEqual(page.count("<details name=\"gate\">"), 2)
+        self.assertIn("I have an account", page)
+        self.assertIn("I need access", page)
+        # the server address sits inside the first choice, after its summary, not in the header
+        self.assertGreater(page.index("https://seerr.jrflab.dev"), page.index("I have an account"))
+        self.assertNotIn("https://seerr.jrflab.dev", page[:page.index("I have an account")])
+
+    def test_pages_name_the_admin_and_never_a_person_or_a_plain_mailto(self):
+        self.assertEqual(self.run_build(show_all=True), [])
+        home = self.tmp / "dist" / "home"
+        for path in home.glob("*.html"):
+            text = path.read_text(encoding="utf-8")
+            self.assertNotIn("mailto:", text, path.name)
+            self.assertNotIn("@gmail.com", text, path.name)
+            self.assertNotIn("Faysal", text, path.name)
+            self.assertNotIn("Gibran", text, path.name)
+
+    def test_home_links_go_to_the_app_page_not_the_server(self):
+        self.assertEqual(self.run_build(), [])
+        data = self.data()
+        for group in data["groups"]:
+            for service in group["services"]:
+                self.assertEqual(service["page"], f"app-{service['id']}.html")
+
+    def test_apps_file_checks(self):
+        def bad(change):
+            apps = yaml.safe_load((self.content / "apps.yaml").read_text())
+            change(apps)
+            (self.content / "apps.yaml").write_text(yaml.safe_dump(apps, sort_keys=False))
+            return self.run_build()
+        self.assertIn("apps.yaml: unknown service nope", bad(lambda a: a.update(nope={"about": "x"})))
+        self.assertIn("apps.yaml jellyfin: exactly one app must have pick: true",
+                      bad(lambda a: a["jellyfin"]["apps"][0].update(pick=False)))
+        self.assertTrue(any("store must start with https://" in e
+                            for e in bad(lambda a: a["jellyfin"]["apps"][0].update(store="http://x"))))
 
 
 if __name__ == "__main__":

@@ -22,7 +22,7 @@ export function launcher(data) {
   const groups = data.groups.map((group) => h("div", { class: "app-group", role: "group", "aria-labelledby": `g-${group.id}` },
     h("h3", { id: `g-${group.id}` }, group.name),
     h("ul", { class: "app-grid" }, group.services.map((service) => h("li", null,
-      h("a", { class: "app", href: service.url, dataset: { id: service.id } },
+      h("a", { class: "app", href: service.page, dataset: { id: service.id } },
         appIcon(service, group.id),
         h("span", { class: "app-name" }, service.name),
         dot(service.id),
@@ -56,7 +56,7 @@ function card(service, group) {
       h("dt", null, "Away"), h("dd", null, service.away),
       h("dt", null, "You need"), h("dd", null, service.needs)),
     h("div", { class: "actions" },
-      h("a", { class: "btn btn-primary", href: service.url }, `Open ${service.name}`),
+      h("a", { class: "btn btn-primary", href: service.page }, `Get started with ${service.name}`),
       h("details", null,
         h("summary", { class: "btn" }, "First-time setup"),
         h("ol", null, service.setup.map((step) => h("li", null, step))))));

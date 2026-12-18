@@ -1,16 +1,28 @@
-contact: Message Faysal in the family chat.
+contact: Email the admin.
+# The address is assembled in the browser so it is not plain text in the page source.
+contact_mail:
+  user: contactfaysal
+  domain: gmail.com
 report:
   - Which service, and what you were trying to do.
   - What you saw. A screenshot helps.
   - Which device, and whether you were on home Wi-Fi.
+# Steps shown on every app page. The first step depends on how the app is reached.
+app_trouble:
+  Home or Tailscale: At home, check that you are on the home Wi-Fi. Away, check that Tailscale is on.
+  Home only: Check that you are on the home Wi-Fi.
+  Anywhere: This works on any connection. Check that your device is online.
+  common:
+    - Look at the status at the top of this page.
+    - Close the app, open it again, wait a minute, then try once more.
 topics:
   - title: Ask for access
     steps:
-      - Tell Faysal which service you want.
-      - He creates the account and helps you sign in, on home Wi-Fi.
+      - Email the admin and say which service you want.
+      - The admin creates the account and helps you sign in, on home Wi-Fi.
   - title: Forgot your password
     steps:
-      - Tell Faysal which app. He sets a temporary password.
+      - Email the admin and say which app. A temporary password is set for you.
       - Sign in with it, then change it in the app's settings.
       - Save the new one in your phone's password manager.
   - title: Tailscale, for use away from home
@@ -21,7 +33,7 @@ topics:
   - title: Something is not working
     steps:
       - At home, check that you are on the home Wi-Fi. Away, check that Tailscale is on.
-      - Look at the status on the home page. "Down" means Faysal has been emailed.
+      - Look at the status on the home page. If it says "Down", email the admin.
       - Close the app, open it again, then send a report.
   - title: This page will not load
     steps:

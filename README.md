@@ -35,6 +35,9 @@ The page is moving from GitHub Pages to the off-site droplet. Install files, uni
 Seerr and Immich are published. For each other service, open its address on a phone on Wi-Fi
 and over Tailscale, then set `published: true` in `content/catalogue.yaml`.
 
+## App pages
+Every card gets `app-<id>.html`. The tiles on the home page open that page, not the server. A page shows what the app is for, then two choices: "I have an account" (server address, the apps to install with one marked Recommended, first-time setup) and "I need access" (an email link to the admin). `content/apps.yaml` holds the extra detail per app; an app without an entry gets a page from its catalogue block. Only state a `cost` that was read on the store page. The contact address is in `content/help.yaml` (`contact_mail`) and is assembled in the browser. The site says "the admin", never a name.
+
 ## Feeds (Today tiles and News)
 `feeds/fetch_feeds.py` writes `feed.json` and `media/` into the folder given by `--out`; the Pages workflow
 keeps that folder in the Actions cache and copies it into `dist/home/status`. Sources and feed URLs live in

@@ -26,8 +26,8 @@ services:
     away: Tailscale. A TV somewhere else probably cannot connect.
     needs: A Jellyfin account
     setup:
-      - Phone or tablet, install "Jellyfin Mobile" (iPhone) or "Jellyfin" (Android).
-      - TV, install the Jellyfin app. Laptop, use the web browser.
+      - Phone, tablet or Android TV, install Moonfin, or another app from the list.
+      - Laptop, use the web browser.
       - Server address https://jellyfin.jrflab.dev, then sign in.
       - It works when a video plays.
 
@@ -45,7 +45,7 @@ services:
     away: Tailscale
     needs: A Navidrome account
     setup:
-      - Phone, install "Substreamer". Laptop, use the web browser.
+      - Android phone, install subtracks. iPhone, install Substreamer. Laptop, use the web browser.
       - Server address https://navidrome.jrflab.dev, then sign in.
       - It works when a song plays.
 
@@ -152,7 +152,7 @@ services:
     description: Ask for a movie or show.
     at_home: Email check, then sign in
     away: The same. No Tailscale needed.
-    needs: Your email added by Faysal, and Seerr access
+    needs: Your email added by the admin, and Seerr access
     setup:
       - Use the web browser on any device.
       - Open https://seerr.jrflab.dev, enter your email, then the code sent to it.

@@ -4,7 +4,7 @@ import { ago } from "./dom.js";
 export const STATES = {
   working: ["Up", "If it fails for you, check Wi-Fi or Tailscale."],
   problems: ["Having problems", "Try it anyway."],
-  down: ["Down", "It is not working. Faysal has been emailed."],
+  down: ["Down", "It is not working. Please tell the admin."],
   maintenance: ["Maintenance", "Planned work."],
   unknown: ["Can't check", "Status is unavailable. Try it."],
 };

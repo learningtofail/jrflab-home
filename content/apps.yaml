@@ -1,0 +1,62 @@
+# Extra detail for each app page (app-<id>.html). Keys are card ids from catalogue.yaml.
+# An app without an entry still gets a page built from its catalogue block.
+# `apps` is the list of apps people can install. Exactly one has `pick: true`; it is shown first.
+# Only state a `cost` that has been checked on the store page itself.
+# Keep this file free of personal details: it is published.
+
+jellyfin:
+  about: Movies, shows and live TV from our own library, on any screen at home.
+  examples:
+    - Watch a movie on the TV tonight.
+    - Carry on a show on your phone from where you stopped.
+    - Open Live TV to see what is on now.
+  apps:
+    - name: Moonfin
+      pick: true
+      where: Android phones, tablets and Android TV. Also free on iPhone and Apple TV.
+      why: Ask for a movie or show from inside the app, and see suggestions for titles we do not have yet.
+      store: https://play.google.com/store/search?q=moonfin&c=apps
+    - name: Jellyfin for Android TV
+      where: Android TV and Fire TV
+      cost: Free
+      why: The official TV app. Plain, with no request button.
+      store: https://play.google.com/store/apps/details?id=org.jellyfin.androidtv
+    - name: Jellyfin
+      where: Android phones and tablets
+      cost: Free
+      why: The official phone app. Plain, with no request button.
+      store: https://play.google.com/store/search?q=jellyfin&c=apps
+  extra_trouble:
+    - A TV away from home usually cannot connect, because it cannot run Tailscale.
+
+navidrome:
+  about: Our household music library, with albums and playlists to stream or keep on your phone.
+  examples:
+    - Start a playlist on your phone.
+    - Download albums to listen offline on a trip.
+    - Browse by artist or genre on a laptop.
+  apps:
+    - name: subtracks
+      pick: true
+      where: Android phones and tablets
+      cost: Free, with no ads and no tracking
+      why: Works with our music server, and keeps downloaded albums for offline listening.
+      store: https://play.google.com/store/apps/details?id=com.subtracks
+    - name: Symfonium
+      where: Android phones and tablets
+      cost: Paid, after a free trial. No ads.
+      why: The most polished player, if you want to pay for it.
+      store: https://play.google.com/store/search?q=symfonium&c=apps
+    - name: Musly
+      where: Android phones, tablets and iPhone
+      cost: Free
+      why: A good-looking player that works on both Android and iPhone.
+      store: https://play.google.com/store/search?q=musly&c=apps
+    - name: Substreamer
+      where: iPhone and iPad
+      cost: Free, with no ads
+      why: A simple, free iPhone player.
+      store: https://apps.apple.com/app/id1012991665
+  more_apps:
+    label: More music apps that work with our server
+    url: https://www.navidrome.org/apps/

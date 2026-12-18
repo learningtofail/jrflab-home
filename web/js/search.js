@@ -49,7 +49,7 @@ export function searchBox(data) {
     if (hits.length) {
       box.append(h("p", { class: "suggest-head" }, "Our apps"));
       box.append(h("ul", null, hits.map(({ service, group }) => {
-        const a = h("a", { href: service.url, id: `sg-${service.id}`, role: "option" },
+        const a = h("a", { href: service.page, id: `sg-${service.id}`, role: "option" },
           appIcon(service, group.id, "sm"),
           h("span", { class: "suggest-text" }, marked(service.name, q), h("small", null, marked(service.description, q))),
           dot(service.id));

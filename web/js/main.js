@@ -4,6 +4,7 @@ import { launcher, details } from "./services.js";
 import { searchBox } from "./search.js";
 import { startStatus } from "./status.js";
 import { startToday } from "./today.js";
+import { mailLink } from "./mail.js";
 
 function greeting(now) {
   const hour = now.getHours();
@@ -53,7 +54,7 @@ function render(data) {
       h("section", { class: "dash", "aria-label": "Today", hidden: true }, grid),
       details(data),
       changes(data)),
-    h("footer", { class: "foot" }, h("p", null, data.contact)));
+    h("footer", { class: "foot" }, h("p", null, mailLink(data.contact_mail, "Home page help", data.contact))));
   startStatus();
   const jump = () => { if (location.hash) document.getElementById(decodeURIComponent(location.hash.slice(1)))?.scrollIntoView(); };
   jump();
