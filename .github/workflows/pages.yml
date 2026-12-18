@@ -1,0 +1,83 @@
+# Build the family page and publish it to GitHub Pages.
+# Runs on every push to main, every 30 minutes (to refresh the Today tiles and News), and by hand.
+# Feed keys are repository secrets (Settings > Secrets and variables > Actions):
+#   TICKETMASTER_KEY  events tile; leave unset to hide the tile
+#   NASA_API_KEY      optional; DEMO_KEY is used when unset
+name: Pages
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "7,37 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install
+        run: pip install -r requirements.txt
+
+      - name: Test
+        run: python -m unittest discover -s tests
+
+      - name: Build
+        run: python build.py
+
+      # The fetcher skips sources fetched within their ttl_minutes, so keep its folder between runs.
+      - name: Restore feed state
+        uses: actions/cache/restore@v4
+        with:
+          path: feed-state
+          key: feeds-${{ github.run_id }}
+          restore-keys: feeds-
+
+      - name: Fetch feeds
+        env:
+          TICKETMASTER_KEY: ${{ secrets.TICKETMASTER_KEY }}
+          NASA_API_KEY: ${{ secrets.NASA_API_KEY }}
+        run: python feeds/fetch_feeds.py --out feed-state
+
+      - name: Save feed state
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: feed-state
+          key: feeds-${{ github.run_id }}
+
+      - name: Add feeds to the site
+        run: |
+          mkdir -p dist/home/status
+          cp -R feed-state/. dist/home/status/
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist/home
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

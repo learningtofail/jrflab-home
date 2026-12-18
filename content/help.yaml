@@ -1,0 +1,37 @@
+contact: Message Faysal in the family chat.
+report:
+  - Which service, and what you were trying to do.
+  - What you saw. A screenshot helps.
+  - Which device, and whether you were on home Wi-Fi.
+topics:
+  - title: Ask for access
+    steps:
+      - Tell Faysal which service you want.
+      - He creates the account and helps you sign in, on home Wi-Fi.
+  - title: Forgot your password
+    steps:
+      - Tell Faysal which app. He sets a temporary password.
+      - Sign in with it, then change it in the app's settings.
+      - Save the new one in your phone's password manager.
+  - title: Tailscale, for use away from home
+    steps:
+      - Accept the invitation email from Tailscale.
+      - Install the "Tailscale" app, sign in with the invited account and turn it on.
+      - Test it once with Wi-Fi off.
+  - title: Something is not working
+    steps:
+      - At home, check that you are on the home Wi-Fi. Away, check that Tailscale is on.
+      - Look at the status on the home page. "Down" means Faysal has been emailed.
+      - Close the app, open it again, then send a report.
+  - title: This page will not load
+    steps:
+      - Away from home, turn on Tailscale first.
+      - "On a TV that cannot open Jellyfin at home, use this server address: http://192.168.2.122:8096"
+  - title: Put this page on your phone's home screen
+    steps:
+      - iPhone, open it in Safari, tap Share, then "Add to Home Screen".
+      - Android, open it in Chrome, tap the menu, then "Add to Home screen".
+
+# Internal addresses allowed to appear on family pages. Everything else fails the build.
+allowed_addresses:
+  - 192.168.2.122

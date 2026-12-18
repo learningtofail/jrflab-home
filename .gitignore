@@ -1,0 +1,15 @@
+# Build output and local previews
+dist/
+dist-preview/
+feed-state/
+*.tgz
+__pycache__/
+
+# Old local design-system copy (the design system lives in its Claude artifact)
+ds/
+
+# Home-server and admin material. This repository is public (GitHub Pages on a free plan),
+# so these stay on this computer: they name internal machines, addresses and ports.
+content/admin.yaml
+deploy/
+DEPLOY.md

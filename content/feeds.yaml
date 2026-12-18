@@ -1,0 +1,67 @@
+# Sources for the "Today" tiles and the News section on the family page.
+# Read by feeds/fetch_feeds.py (GitHub Actions, .github/workflows/pages.yml). Edit, then run: python3 feeds/fetch_feeds.py --check
+# Keys come from the environment, never from this file:
+#   TICKETMASTER_KEY  (events tile; leave unset to hide the tile)
+#   NASA_API_KEY      (optional; DEMO_KEY is used when unset)
+#
+# ttl_minutes: do not refetch before this age (protects free-tier limits).
+# max_age_minutes: the page hides a tile whose data is older than this.
+# enabled: false removes a tile.
+# Feed URLs were written from memory. Run --check and fix any that report FAIL.
+# Each location gets its own weather and events tile. holiday_region picks provincial holidays.
+# events_cities are Ticketmaster city names (no accents; Ticketmaster matches plain names).
+locations:
+  - {id: mississauga, name: Mississauga, latitude: 43.5890, longitude: -79.6441, timezone: America/Toronto,
+     holiday_region: CA-ON, events_cities: [Toronto, Mississauga]}
+  - {id: montreal, name: Montréal, latitude: 45.5017, longitude: -73.5673, timezone: America/Toronto,
+     holiday_region: CA-QC, events_cities: [Montreal]}
+
+sources:
+  weather:  {ttl_minutes: 30,   max_age_minutes: 180}
+  moon:     {ttl_minutes: 360,  max_age_minutes: 1440}
+  holidays: {ttl_minutes: 1440, max_age_minutes: 4320}
+  events:   {ttl_minutes: 360,  max_age_minutes: 1440, limit: 6}
+  apod:     {ttl_minutes: 720,  max_age_minutes: 2880}
+  launches: {ttl_minutes: 360,  max_age_minutes: 1440, limit: 4}
+  iss:      {ttl_minutes: 15,   max_age_minutes: 60}
+  meal:     {ttl_minutes: 1440, max_age_minutes: 2880}
+  pets:     {ttl_minutes: 1440, max_age_minutes: 2880}
+  news:
+    ttl_minutes: 60
+    max_age_minutes: 720
+    max_age_days: 7
+    sections:
+      - title: Montréal
+        limit: 6
+        per_feed: 3
+        feeds:
+          - {name: CBC Montréal, url: "https://www.cbc.ca/webfeed/rss/rss-canada-montreal", lang: en}
+          - {name: Montreal Gazette, url: "https://montrealgazette.com/feed", lang: en}
+          - {name: Radio-Canada, url: "https://ici.radio-canada.ca/rss/4159", lang: fr}
+          - {name: La Presse, url: "https://www.lapresse.ca/actualites/rss", lang: fr}
+          - {name: Le Devoir, url: "https://www.ledevoir.com/rss/manchettes.xml", lang: fr}
+      - title: Toronto and area
+        limit: 6
+        per_feed: 3
+        feeds:
+          - {name: CBC Toronto, url: "https://www.cbc.ca/webfeed/rss/rss-canada-toronto", lang: en}
+      - title: World
+        limit: 6
+        per_feed: 2
+        feeds:
+          - {name: BBC News, url: "https://feeds.bbci.co.uk/news/world/rss.xml", lang: en}
+          - {name: The Guardian, url: "https://www.theguardian.com/world/rss", lang: en}
+          - {name: Al Jazeera, url: "https://www.aljazeera.com/xml/rss/all.xml", lang: en}
+      - title: Science and space
+        limit: 4
+        per_feed: 2
+        feeds:
+          - {name: NASA, url: "https://www.nasa.gov/feed/", lang: en}
+          - {name: Ars Technica Science, url: "https://feeds.arstechnica.com/arstechnica/science", lang: en}
+      - title: Weather alerts
+        limit: 3
+        per_feed: 3
+        drop_title_contains: ["no watches", "aucune veille", "no warnings", "aucun avertissement"]
+        feeds:
+          - {name: Environment Canada Montréal, url: "https://weather.gc.ca/rss/alerts/45.502_-73.567_e.xml", lang: en}
+          - {name: Environment Canada Mississauga, url: "https://weather.gc.ca/rss/alerts/43.589_-79.644_e.xml", lang: en}

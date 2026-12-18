@@ -1,0 +1,9 @@
+# Newest entry anywhere in the list; the build sorts them. Future dates are allowed
+# and stay pinned until the day arrives. Never paste from the project changelog.md.
+#
+# - date: 2026-12-20
+#   service: jellyfin          # a catalogue id, or All
+#   type: Planned maintenance  # New, Changed, Fixed, Planned maintenance, Removed
+#   what: Jellyfin will be off for about an hour in the evening.
+#   action: Nothing
+entries: []

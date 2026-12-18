@@ -1,0 +1,10 @@
+Fonts, self-hosted so the page CSP can stay default-src 'self'.
+Latin subset, woff2, from the Fontsource npm packages, version 5.3.0 (cdn.jsdelivr.net/npm/@fontsource/<name>@5.3.0/files/).
+All three are under the SIL Open Font License 1.1; each license is in the matching *-LICENSE.txt.
+
+archivo-latin-{600,700,800}-normal.woff2         Archivo, The Archivo Project Authors (Omnibus-Type)
+atkinson-hyperlegible-latin-{400,700}-normal.woff2  Atkinson Hyperlegible, Braille Institute of America
+jetbrains-mono-latin-400-normal.woff2            JetBrains Mono, The JetBrains Mono Project Authors
+
+To add a weight: fetch the same file name with the new weight from the same version, add an @font-face
+block to web/style.css, and keep this list current.

@@ -1,0 +1,5 @@
+App icons in this folder come from the dashboard-icons project
+https://github.com/homarr-labs/dashboard-icons (Apache License 2.0), downloaded 2026-12-18.
+Each icon is the mark of its own project (Jellyfin, Navidrome, Audiobookshelf, Kavita, Seerr,
+Immich, Nextcloud, Karakeep, Miniflux) and is used here only to link to that app.
+To add one: save <name>.svg here and set `logo: <name>` on the service in content/catalogue.yaml.

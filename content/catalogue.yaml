@@ -1,0 +1,186 @@
+# One block per household card. `published: true` only after the address opens
+# on a real phone, on Wi-Fi and (where needed) over Tailscale.
+# `checks` lists health-check ids; fill it in Phase 2, once the checker exports them.
+# `logo`: an icon file in web/icons/ (name without .svg), optional. `logo_plate: dark` for a white logo. `monogram`: letters shown when there is no logo. `access`: Home or Tailscale, Anywhere, or Home only.
+# Where "Search the web" sends a query; the query is appended to this address.
+web_search: https://duckduckgo.com/?q=
+
+# Groups, in service-bar order. Each has a tile colour in web/style.css (.tile-<slug>).
+categories:
+  - Media
+  - Photos and files
+  - Reading and notes
+
+services:
+  - id: jellyfin
+    name: Jellyfin
+    icon: film
+    category: Media
+    monogram: J
+    logo: jellyfin
+    access: Home or Tailscale
+    published: false
+    url: https://jellyfin.jrflab.dev
+    description: Watch movies, shows and live TV.
+    at_home: Wi-Fi
+    away: Tailscale. A TV somewhere else probably cannot connect.
+    needs: A Jellyfin account
+    setup:
+      - Phone or tablet, install "Jellyfin Mobile" (iPhone) or "Jellyfin" (Android).
+      - TV, install the Jellyfin app. Laptop, use the web browser.
+      - Server address https://jellyfin.jrflab.dev, then sign in.
+      - It works when a video plays.
+    checks: []
+
+  - id: navidrome
+    name: Navidrome
+    icon: music
+    category: Media
+    monogram: Nd
+    logo: navidrome
+    access: Home or Tailscale
+    published: false
+    url: https://navidrome.jrflab.dev
+    description: Listen to the household music and playlists.
+    at_home: Wi-Fi
+    away: Tailscale
+    needs: A Navidrome account
+    setup:
+      - Phone, install "Substreamer". Laptop, use the web browser.
+      - Server address https://navidrome.jrflab.dev, then sign in.
+      - It works when a song plays.
+    checks: []
+
+  - id: audiobookshelf
+    name: Audiobookshelf
+    icon: headphones
+    category: Media
+    monogram: A
+    logo: audiobookshelf
+    access: Home or Tailscale
+    published: false
+    url: https://audiobookshelf.jrflab.dev
+    description: Listen to podcasts.
+    at_home: Wi-Fi
+    away: Tailscale
+    needs: An Audiobookshelf account
+    setup:
+      - Android, install "Audiobookshelf". iPhone, install "AudioBooth". Laptop, use the web browser.
+      - Server address https://audiobookshelf.jrflab.dev, then sign in.
+      - It works when an episode plays.
+    checks: []
+
+  - id: kavita
+    name: Kavita
+    icon: book
+    category: Media
+    monogram: Kv
+    logo: kavita
+    access: Home or Tailscale
+    published: false
+    url: https://kavita.jrflab.dev
+    description: Read books, comics and manga.
+    at_home: Wi-Fi
+    away: Tailscale
+    needs: A Kavita account
+    setup:
+      - Use the web browser on any device. No app needed.
+      - Open https://kavita.jrflab.dev and sign in.
+      - It works when a page of a book opens.
+    checks: []
+
+  - id: miniflux
+    name: Miniflux
+    icon: feed
+    category: Reading and notes
+    monogram: M
+    logo: miniflux
+    access: Home or Tailscale
+    published: false
+    url: https://miniflux.jrflab.dev
+    description: Read news feeds in one place.
+    at_home: Wi-Fi
+    away: Tailscale
+    needs: A Miniflux account
+    setup:
+      - Use the web browser on any device. No app needed.
+      - Open https://miniflux.jrflab.dev and sign in.
+      - It works when your feed list opens.
+    checks: []
+
+  - id: karakeep
+    name: Karakeep
+    icon: bookmark
+    category: Reading and notes
+    monogram: Kk
+    logo: karakeep
+    logo_plate: dark
+    access: Home or Tailscale
+    published: false
+    url: https://karakeep.jrflab.dev
+    description: Save bookmarks and read them later.
+    at_home: Wi-Fi
+    away: Tailscale
+    needs: A Karakeep account
+    setup:
+      - Use the web browser on any device. No app needed.
+      - Open https://karakeep.jrflab.dev and sign in.
+      - It works when a saved link appears in your list.
+    checks: []
+
+  - id: cloud
+    name: Cloud
+    icon: cloud
+    category: Photos and files
+    monogram: C
+    logo: nextcloud
+    access: Home or Tailscale
+    published: false
+    url: https://cloud.jrflab.dev
+    description: Keep and share family files, calendar and contacts.
+    at_home: Wi-Fi
+    away: Tailscale
+    needs: A Nextcloud account
+    setup:
+      - Use the web browser on any device.
+      - Open https://cloud.jrflab.dev and sign in.
+      - It works when your files open.
+    checks: []
+
+  - id: seerr
+    name: Seerr
+    icon: request
+    category: Media
+    monogram: S
+    logo: seerr
+    access: Anywhere
+    published: true
+    url: https://seerr.jrflab.dev
+    description: Ask for a movie or show.
+    at_home: Email check, then sign in
+    away: The same. No Tailscale needed.
+    needs: Your email added by Faysal, and Seerr access
+    setup:
+      - Use the web browser on any device.
+      - Open https://seerr.jrflab.dev, enter your email, then the code sent to it.
+      - Sign in to Seerr. It works when you can search for a title.
+    checks: []
+
+  - id: immich
+    name: Immich
+    icon: photo
+    category: Photos and files
+    monogram: I
+    logo: immich
+    access: Anywhere
+    published: true
+    url: https://immich.jrflab.dev
+    description: Back up photos and video. Keep another copy for now.
+    at_home: Works today
+    away: Works today. Tailscale will be needed after a planned change.
+    needs: An Immich account
+    setup:
+      - Phone, install "Immich". Laptop, use the web browser.
+      - Server address https://immich.jrflab.dev, then sign in.
+      - Turn on backup. It works when a new photo appears on the web page.
+    checks: []
