@@ -70,3 +70,17 @@ text from the project's own site.
 Screenshots are optional. Put each PNG or JPEG in `web/screens/` and add `{file, alt, caption}` to the app's
 `screenshots` list. The build fails if a listed file is missing. Use pictures from a demo or test account only.
 A screenshot of our own server can show names, titles or photos, so check it first and keep it free of personal details.
+
+## Installable page (PWA)
+
+The site can be installed from the browser (Android: the install prompt; iPhone: Share, then Add to Home Screen).
+
+- `manifest.json` is written by `build.py` (`MANIFEST`). Icons are the PNGs in `web/pwa/`, rendered by `ops/make_icons.py`
+  (needs Pillow and the Archivo Black font; run it only when the logo changes, then commit the PNGs).
+- `web/sw.js` is the offline worker, `web/pwa.js` registers it. The build fills in a content hash and the list of shipped files.
+  Each release gets its own cache (`home-<hash>`); the previous one is deleted when the new worker activates.
+- Pages and assets are network-first (4 s wait), then the cache, so a new release shows up on the next visit.
+- Anything under `status/` goes straight to the network and is never stored. Offline, every card reads "Can't check".
+- No Caddy change is needed: the whole site already sends `Cache-Control: no-cache`, which also covers `sw.js`, and the
+  CSP (`default-src 'self'`) allows the manifest and the worker.
+- The services themselves still need home Wi-Fi or Tailscale. Installing the page changes nothing about access.

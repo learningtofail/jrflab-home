@@ -3,6 +3,7 @@
 import argparse
 import datetime as dt
 import html
+import hashlib
 import json
 import ipaddress
 import re
@@ -146,10 +147,18 @@ def page(title, body, scripts="", page_class=""):
         '<meta name="robots" content="noindex, nofollow">\n'
         f'<meta http-equiv="Content-Security-Policy" content="{CSP}">\n'
         f"<title>{esc(title)}</title>\n"
+        '<link rel="manifest" href="manifest.json">\n'
+        '<meta name="theme-color" content="#2e0b63">\n'
+        '<link rel="icon" type="image/png" sizes="32x32" href="pwa/favicon-32.png">\n'
+        '<link rel="apple-touch-icon" href="pwa/apple-touch-icon.png">\n'
+        '<meta name="mobile-web-app-capable" content="yes">\n'
+        '<meta name="apple-mobile-web-app-capable" content="yes">\n'
+        '<meta name="apple-mobile-web-app-title" content="Home">\n'
         '<link rel="stylesheet" href="style.css">\n'
         '<link rel="preload" href="fonts/atkinson-hyperlegible-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>\n'
         '<link rel="preload" href="fonts/archivo-latin-800-normal.woff2" as="font" type="font/woff2" crossorigin>\n'
         '<script src="theme.js"></script>\n'
+        '<script src="pwa.js" defer></script>\n'
         f"{scripts}</head>\n<body{f' class="{page_class}"' if page_class else ''}>\n{body}\n</body>\n</html>\n"
     )
 
@@ -322,7 +331,7 @@ def build_home(catalogue, changelog, helpdoc, out, show_all, today, apps_doc=Non
             page(s["name"], app_body(s, apps.get(s["id"]) or {}, helpdoc), '<script type="module" src="js/app.js"></script>\n'),
             encoding="utf-8")
     (out / "help.html").write_text(page("Help and setup", body, '<script type="module" src="js/help.js"></script>\n'), encoding="utf-8")
-    for asset in ("style.css", "theme.js"):
+    for asset in ("style.css", "theme.js", "pwa.js"):
         shutil.copy(ROOT / "web" / asset, out / asset)
     shutil.copytree(ROOT / "web" / "js", out / "js")
     if (ROOT / "web" / "screens").is_dir():
@@ -332,6 +341,40 @@ def build_home(catalogue, changelog, helpdoc, out, show_all, today, apps_doc=Non
     (out / "icons").mkdir()
     for name in sorted(icons):
         shutil.copy(ROOT / "web" / "icons" / f"{name}.svg", out / "icons" / f"{name}.svg")
+    write_pwa(out)
+
+
+MANIFEST = {
+    "id": "./",
+    "name": "jrflab home",
+    "short_name": "Home",
+    "description": "Our family services, in one place.",
+    "start_url": "./",
+    "scope": "./",
+    "display": "standalone",
+    "background_color": "#2e0b63",
+    "theme_color": "#2e0b63",
+    "icons": [
+        {"src": "pwa/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+        {"src": "pwa/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"},
+        {"src": "pwa/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"},
+    ],
+}
+
+
+def write_pwa(out):
+    """Manifest, icons and the offline worker. Runs last so the worker lists every shipped file."""
+    shutil.copytree(ROOT / "web" / "pwa", out / "pwa")
+    (out / "manifest.json").write_text(json.dumps(MANIFEST, indent=1) + "\n", encoding="utf-8")
+    shipped = sorted(p.relative_to(out).as_posix() for p in out.rglob("*") if p.is_file())
+    digest = hashlib.sha256()
+    for name in shipped:
+        digest.update(name.encode() + b"\0" + (out / name).read_bytes() + b"\0")
+    shell = ["./"] + shipped
+    worker = (ROOT / "web" / "sw.js").read_text(encoding="utf-8")
+    worker = worker.replace('"__BUILD__"', json.dumps(digest.hexdigest()[:12]), 1)
+    worker = worker.replace('["__SHELL__"]', json.dumps(shell), 1)
+    (out / "sw.js").write_text(worker, encoding="utf-8")
 
 
 def build_admin(admin, out):

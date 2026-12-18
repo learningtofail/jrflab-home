@@ -234,6 +234,46 @@ class BuildTest(unittest.TestCase):
         self.assertIn("What it looks like", html)
         self.assertIn('src="screens/_test.png"', html)
 
+    def test_pwa_manifest_icons_and_head_tags(self):
+        self.assertEqual(self.run_build(show_all=True), [])
+        site = self.tmp / "dist" / "home"
+        manifest = json.loads((site / "manifest.json").read_text())
+        self.assertEqual(manifest["display"], "standalone")
+        self.assertEqual(manifest["start_url"], "./")
+        self.assertIn("maskable", [i["purpose"] for i in manifest["icons"]])
+        for icon in manifest["icons"]:
+            self.assertTrue((site / icon["src"]).is_file(), icon["src"])
+        self.assertTrue((site / "pwa" / "apple-touch-icon.png").is_file())
+        for page in sorted(site.glob("*.html")):
+            html = page.read_text()
+            self.assertIn('rel="manifest" href="manifest.json"', html, page.name)
+            self.assertIn('name="theme-color"', html, page.name)
+            self.assertIn('rel="apple-touch-icon"', html, page.name)
+            self.assertIn('src="pwa.js"', html, page.name)
+
+    def test_service_worker_lists_shell_and_never_caches_status(self):
+        self.assertEqual(self.run_build(show_all=True), [])
+        site = self.tmp / "dist" / "home"
+        worker = (site / "sw.js").read_text()
+        self.assertNotIn("__BUILD__", worker)
+        self.assertNotIn("__SHELL__", worker)
+        shell = json.loads(re.search(r"const SHELL = (\[.*\]);", worker).group(1))
+        for name in ("./", "index.html", "app-jellyfin.html", "style.css", "manifest.json", "pwa/icon-192.png"):
+            self.assertIn(name, shell)
+        self.assertNotIn("sw.js", shell)
+        self.assertFalse([n for n in shell if n.startswith("status")])
+        self.assertIn('"status/"', worker)   # the fetch handler skips live data
+
+    def test_service_worker_cache_name_follows_the_content(self):
+        def build_id():
+            self.assertEqual(self.run_build(show_all=True), [])
+            text = (self.tmp / "dist" / "home" / "sw.js").read_text()
+            return re.search(r'const BUILD = "([0-9a-f]{12})"', text).group(1)
+        first, again = build_id(), build_id()
+        self.assertEqual(first, again)
+        self.edit("catalogue.yaml", lambda d: d["services"][0].update(description="A different line."))
+        self.assertNotEqual(first, build_id())
+
 
 if __name__ == "__main__":
     unittest.main()
