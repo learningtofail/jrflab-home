@@ -1,63 +1,252 @@
 # Extra detail for each app page (app-<id>.html). Keys are card ids from catalogue.yaml.
 # An app without an entry still gets a page built from its catalogue block.
+# `features` and `benefits` are original copy in plain words. Do not paste text from the project's own site.
 # `apps` is the list of apps people can install. Exactly one has `pick: true`; it is shown first.
 # Only state a `cost` that has been checked on the store page itself.
+# `screenshots`: list of {file, alt, caption}; each file lives in web/screens/. See README, "App pages".
 # Keep this file free of personal details: it is published.
 
 jellyfin:
   about: Movies, shows and live TV from our own library, on any screen at home.
   examples:
-    - Watch a movie on the TV tonight.
-    - Carry on a show on your phone from where you stopped.
-    - Open Live TV to see what is on now.
+  - Watch a movie on the TV tonight.
+  - Carry on a show on your phone from where you stopped.
+  - Open Live TV to see what is on now.
+  features:
+  - title: Movies and shows, tidied up
+    text: Shows are grouped by season, and posters and descriptions fill in by themselves. Carry on from where you
+      stopped.
+  - title: Live TV
+    text: Open the channel guide and watch live channels in the same app.
+  - title: Your own account
+    text: Everyone gets their own profile, watch history and settings, with parental controls available.
+  - title: Watch together
+    text: Start a SyncPlay session so people in different rooms watch the same thing at the same moment.
+  - title: Plays on nearly any screen
+    text: Phone, tablet, TV or a laptop browser. When a device cannot play a video as it is, the server converts
+      it on the fly.
+  benefits:
+  - No subscription, no ads and no tracking.
+  - The library stays on our own server.
+  - One login per person, so nobody loses their place.
   apps:
-    - name: Moonfin
-      pick: true
-      where: Android phones, tablets and Android TV. Also free on iPhone and Apple TV.
-      why: Ask for a movie or show from inside the app, and see suggestions for titles we do not have yet.
-      cost: Its store page lists no data collected
-      store: https://play.google.com/store/apps/details?id=org.moonfin.androidtv
-    - name: Jellyfin for Android TV
-      where: Android TV and Fire TV
-      cost: Free
-      why: The official TV app. Plain, with no request button.
-      store: https://play.google.com/store/apps/details?id=org.jellyfin.androidtv
-    - name: Jellyfin
-      where: Android phones and tablets
-      cost: Free
-      why: The official phone app. Plain, with no request button.
-      store: https://play.google.com/store/search?q=jellyfin&c=apps
+  - name: Moonfin
+    pick: true
+    where: Android phones, tablets and Android TV. Also free on iPhone and Apple TV.
+    why: Ask for a movie or show from inside the app, and see suggestions for titles we do not have yet.
+    cost: Its store page lists no data collected
+    store: https://play.google.com/store/apps/details?id=org.moonfin.androidtv
+  - name: Jellyfin for Android TV
+    where: Android TV and Fire TV
+    cost: Free
+    why: The official TV app. Plain, with no request button.
+    store: https://play.google.com/store/apps/details?id=org.jellyfin.androidtv
+  - name: Jellyfin
+    where: Android phones and tablets
+    cost: Free
+    why: The official phone app. Plain, with no request button.
+    store: https://play.google.com/store/search?q=jellyfin&c=apps
   extra_trouble:
-    - A TV away from home usually cannot connect, because it cannot run Tailscale.
-
+  - A TV away from home usually cannot connect, because it cannot run Tailscale.
 navidrome:
   about: Our household music library, with albums and playlists to stream or keep on your phone.
   examples:
-    - Start a playlist on your phone.
-    - Download albums to listen offline on a trip.
-    - Browse by artist or genre on a laptop.
+  - Start a playlist on your phone.
+  - Download albums to listen offline on a trip.
+  - Browse by artist or genre on a laptop.
+  features:
+  - title: Browse and search
+    text: Find music by artist, album, genre or song title, with cover art and album details.
+  - title: Playlists and favourites for each person
+    text: Your play counts, favourites and playlists are yours, and do not mix with anyone else's.
+  - title: Works with many apps
+    text: Any app that speaks the Subsonic or OpenSubsonic language can connect, so you can pick the one you like
+      on your phone.
+  - title: Smooth on slow connections
+    text: The server can shrink songs on the fly when the connection is weak.
+  - title: Offline listening
+    text: Apps such as subtracks can keep albums on your phone for trips.
+  benefits:
+  - No ads and no tracking.
+  - Albums play at full quality unless you choose otherwise.
+  - Nothing disappears when a streaming service changes its catalogue.
   apps:
-    - name: subtracks
-      pick: true
-      where: Android phones and tablets
-      cost: Free, with no ads and no tracking
-      why: Works with our music server, and keeps downloaded albums for offline listening.
-      store: https://play.google.com/store/apps/details?id=com.subtracks
-    - name: Symfonium
-      where: Android phones and tablets
-      cost: Paid, after a free trial. No ads.
-      why: The most polished player, if you want to pay for it.
-      store: https://play.google.com/store/search?q=symfonium&c=apps
-    - name: Musly
-      where: Android phones, tablets and iPhone
-      cost: Free
-      why: A good-looking player that works on both Android and iPhone.
-      store: https://play.google.com/store/search?q=musly&c=apps
-    - name: Substreamer
-      where: iPhone and iPad
-      cost: Free, with no ads
-      why: A simple, free iPhone player.
-      store: https://apps.apple.com/app/id1012991665
+  - name: subtracks
+    pick: true
+    where: Android phones and tablets
+    cost: Free, with no ads and no tracking
+    why: Works with our music server, and keeps downloaded albums for offline listening.
+    store: https://play.google.com/store/apps/details?id=com.subtracks
+  - name: Symfonium
+    where: Android phones and tablets
+    cost: Paid, after a free trial. No ads.
+    why: The most polished player, if you want to pay for it.
+    store: https://play.google.com/store/search?q=symfonium&c=apps
+  - name: Musly
+    where: Android phones, tablets and iPhone
+    cost: Free
+    why: A good-looking player that works on both Android and iPhone.
+    store: https://play.google.com/store/search?q=musly&c=apps
+  - name: Substreamer
+    where: iPhone and iPad
+    cost: Free, with no ads
+    why: A simple, free iPhone player.
+    store: https://apps.apple.com/app/id1012991665
   more_apps:
     label: More music apps that work with our server
     url: https://www.navidrome.org/apps/
+seerr:
+  about: Seerr is where you ask for a movie or show we do not have yet.
+  examples:
+  - Search for a film you heard about.
+  - Ask for the next season of a show.
+  - Check whether something is already in the library.
+  features:
+  - title: A catalogue to browse
+    text: Search or scroll through movies and shows, with posters and summaries.
+  - title: See what we already have
+    text: Titles already in the library are marked, so you do not ask twice.
+  - title: Ask for a movie, a series or one season
+    text: Pick exactly the part you want.
+  - title: Follow your request
+    text: Each request shows where it stands, from waiting to available.
+  - title: Works in your browser
+    text: No install needed, on a phone or a laptop. Moonfin can also ask from inside the app.
+  benefits:
+  - One tidy place to ask, instead of messages.
+  - No duplicate requests, because the library status is shown.
+  - Works from anywhere, with no Tailscale needed.
+immich:
+  about: Immich keeps our photos and videos on our own server, in a timeline you can search and share.
+  examples:
+  - Back up your phone's photos automatically.
+  - Find every photo of the dog at the beach.
+  - Share an album with the family.
+  features:
+  - title: Automatic phone backup
+    text: The phone app uploads new photos and videos in the background.
+  - title: A timeline of everything
+    text: Scroll through photos and videos by date, with a fast scrollbar.
+  - title: Search by what is in the picture
+    text: Type words like beach or birthday cake and matching photos appear, without tagging anything.
+  - title: People and places
+    text: Faces are grouped automatically, and photos with a location show on a map.
+  - title: Albums and sharing
+    text: Make albums, share them with family and see shared ones in one place.
+  - title: Memories
+    text: Look back at what you shot on this day in earlier years.
+  benefits:
+  - Your photos stay on our server, not with a big company.
+  - Searching and face grouping run on our own server.
+  - While it is new, keep another copy of anything precious.
+audiobookshelf:
+  about: Audiobookshelf plays audiobooks and podcasts, and remembers where each person stopped.
+  examples:
+  - Carry on an audiobook in the car.
+  - Follow a podcast without another subscription.
+  - Switch from phone to laptop and keep your place.
+  features:
+  - title: Your place, everywhere
+    text: Progress is saved per person and follows you between your phone and the browser.
+  - title: Audiobooks and podcasts together
+    text: Search for a podcast, and new episodes can download by themselves.
+  - title: Made for long listening
+    text: Chapters, speed control and a sleep timer in the phone app.
+  - title: Offline listening
+    text: Download books or episodes to the phone and play them with no connection.
+  - title: Accounts with permissions
+    text: Each person has a login, and the admin controls what they can do.
+  benefits:
+  - No ads and no subscription.
+  - Everyone keeps their own progress.
+  - Books and shows stay on our server.
+  apps:
+  - name: Audiobookshelf
+    pick: true
+    where: Android phones and tablets
+    why: The official app. Download books for offline listening.
+    store: https://play.google.com/store/apps/details?id=com.audiobookshelf.app
+kavita:
+  about: Kavita is our reading room for manga, comics and ebooks.
+  examples:
+  - Read the next volume of a manga series.
+  - Pick up a comic on a tablet where you left off.
+  - Browse the library by series.
+  features:
+  - title: Manga, comics and books in one place
+    text: Handles common comic archives and EPUB and PDF books.
+  - title: Readers that fit the content
+    text: Single page, double page and a scrolling webtoon mode, plus right to left for manga.
+  - title: Remembers your place
+    text: Continue reading from the home page, with progress kept per person.
+  - title: Organised by series
+    text: Files are grouped into series, with collections and reading lists.
+  - title: Works on any screen
+    text: Phone, tablet or laptop, in light or dark mode.
+  benefits:
+  - No ads and no tracking.
+  - Your own reading history and favourites.
+  - Works with reading apps that support the OPDS standard.
+karakeep:
+  about: Karakeep is a private place to save things from the web so you can find them later.
+  examples:
+  - Save an article to read tonight.
+  - Keep a recipe, a note or a screenshot.
+  - Search for something you saved last month.
+  features:
+  - title: Save links, notes, images and PDFs
+    text: Everything lands in one place, with titles and pictures filled in for links.
+  - title: Pages are kept for you
+    text: It can store a copy of a page, so it survives if the original site disappears.
+  - title: Search everything you saved
+    text: Look through the full text of your saved pages, not only the titles.
+  - title: Lists and highlights
+    text: Sort items into lists, share a list with someone and highlight passages.
+  - title: Save from anywhere
+    text: Use the browser extension or the phone app to add things in a tap.
+  benefits:
+  - Your saved items stay private on our server.
+  - No ads, and no company deciding what you see.
+  - A saved copy of the page can outlast the original link.
+miniflux:
+  about: Miniflux collects news and blogs you follow into one calm, fast reading list.
+  examples:
+  - Catch up on the sites you follow.
+  - Read an article without ads around it.
+  - Star something to come back to.
+  features:
+  - title: All your sites in one list
+    text: Follow sites that offer an RSS, Atom or JSON feed, sorted into categories.
+  - title: Easy on the eyes
+    text: A plain layout made for reading, with a dark mode.
+  - title: Full articles
+    text: For sites that only send a summary, it can fetch the whole article.
+  - title: Fast to use
+    text: Keyboard shortcuts on a computer, and it works on a phone, where you can add it to the home screen.
+  - title: Bring your subscriptions
+    text: Import your list of feeds from another reader, or export it any time.
+  benefits:
+  - No ads, no algorithm and no tracking pixels.
+  - A quick read of what is new, then you are done.
+  - Your reading list belongs to you and moves with you.
+cloud:
+  about: Cloud is our family file store, calendar and address book, on our own server.
+  examples:
+  - Keep documents where the whole family can reach them.
+  - Share one calendar for the house.
+  - Plan a project on a board of cards.
+  features:
+  - title: Files that sync
+    text: Keep files on the server and reach them from a browser, a computer or a phone.
+  - title: One place for family documents
+    text: Keep shared documents together so everyone finds the latest copy.
+  - title: Calendar and contacts
+    text: Events and contacts can sync with your phone, so they are the same everywhere.
+  - title: Boards for planning
+    text: Deck gives you cards and columns, like a simple project board.
+  - title: Sharing
+    text: Share a file or folder with someone in the family.
+  benefits:
+  - Our files stay on our server.
+  - No storage fees and no ads.
+  - One account covers files, calendar and contacts.

@@ -60,3 +60,13 @@ It is a JavaScript frontend with no framework and no build tools. `build.py` wri
 - Card ids in `catalogue.yaml` must match the `cards` tags in the checker's private inventory.
 - The admin page has no password of its own yet and is not part of the deploy. Do not serve it without one.
 - `TICKETMASTER_KEY` and `NASA_API_KEY` are not set yet (see GitHub Pages above).
+
+### Features, benefits and screenshots
+
+Each entry in `content/apps.yaml` can carry `features` (title and text, five or six), `benefits` (short lines) and
+`screenshots`. All of it is original copy in plain words, written from the project's public description. Do not paste
+text from the project's own site.
+
+Screenshots are optional. Put each PNG or JPEG in `web/screens/` and add `{file, alt, caption}` to the app's
+`screenshots` list. The build fails if a listed file is missing. Use pictures from a demo or test account only.
+A screenshot of our own server can show names, titles or photos, so check it first and keep it free of personal details.

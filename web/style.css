@@ -353,3 +353,16 @@ li { overflow-wrap:anywhere; }
 .app-page dl { display:grid; grid-template-columns:auto 1fr; gap:6px 16px; margin:14px 0 0; padding:12px 14px; border-radius:var(--radius-md); background:var(--surface-2); font-size:14px; }
 .app-page dt { color:var(--muted); }
 .app-page dd { margin:0; }
+
+/* App pages: features, benefits, screenshots */
+.app-page .feature-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 0.75rem; grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr)); }
+.app-page .feature-list li { border: 1px solid var(--line, #d9d9d9); border-radius: 0.75rem; padding: 0.85rem 1rem; }
+.app-page .feature-list h3 { margin: 0 0 0.25rem; font-size: 1rem; }
+.app-page .feature-list p { margin: 0; }
+.app-page .tick-list { list-style: none; padding: 0; margin: 0; }
+.app-page .tick-list li { padding-left: 1.5rem; position: relative; margin: 0.35rem 0; }
+.app-page .tick-list li::before { content: "\2713"; position: absolute; left: 0; font-weight: 700; }
+.app-page .shot-row { display: flex; gap: 0.75rem; overflow-x: auto; scroll-snap-type: x mandatory; padding-bottom: 0.5rem; }
+.app-page .shot-row figure { margin: 0; flex: 0 0 min(100%, 22rem); scroll-snap-align: start; }
+.app-page .shot-row img { width: 100%; height: auto; border: 1px solid var(--line, #d9d9d9); border-radius: 0.75rem; display: block; }
+.app-page .shot-row figcaption { font-size: 0.9rem; margin-top: 0.35rem; }

@@ -105,6 +105,16 @@ def validate_apps(apps, service_ids):
                     errors.append(f"apps.yaml {sid}: an app is missing {field}")
             if not str(app.get("store", "")).startswith("https://"):
                 errors.append(f"apps.yaml {sid} {app.get('name', '?')}: store must start with https://")
+        for feat in entry.get("features") or []:
+            if not str(feat.get("title", "")).strip() or not str(feat.get("text", "")).strip():
+                errors.append(f"apps.yaml {sid}: a feature needs a title and text")
+        for shot in entry.get("screenshots") or []:
+            for field in ("file", "alt", "caption"):
+                if not str(shot.get(field, "")).strip():
+                    errors.append(f"apps.yaml {sid}: a screenshot is missing {field}")
+            name = str(shot.get("file", ""))
+            if name and not (ROOT / "web" / "screens" / name).is_file():
+                errors.append(f"apps.yaml {sid}: web/screens/{name} does not exist")
         more = entry.get("more_apps")
         if more and not str(more.get("url", "")).startswith("https://"):
             errors.append(f"apps.yaml {sid}: more_apps url must start with https://")
@@ -234,6 +244,15 @@ def app_body(service, entry, helpdoc):
     more_html = f'<p><a href="{esc(more["url"])}" rel="noopener noreferrer">{esc(more["label"])}</a></p>' if more else ""
     apps_html = f'<h3>Install an app</h3><ul class="picks">{picks}</ul>{more_html}' if picks else ""
     steps = "".join(f"<li>{esc(x)}</li>" for x in service["setup"])
+    features = "".join(f"<li><h3>{esc(f['title'])}</h3><p>{esc(f['text'])}</p></li>"
+                       for f in entry.get("features") or [])
+    features_html = f'<section class="features"><h2>What you can do</h2><ul class="feature-list">{features}</ul></section>' if features else ""
+    benefits = "".join(f"<li>{esc(b)}</li>" for b in entry.get("benefits") or [])
+    benefits_html = f'<section class="benefits"><h2>Why we use it</h2><ul class="tick-list">{benefits}</ul></section>' if benefits else ""
+    shots = "".join(
+        f'<figure><img src="screens/{esc(x["file"])}" alt="{esc(x["alt"])}" loading="lazy">'
+        f'<figcaption>{esc(x["caption"])}</figcaption></figure>' for x in entry.get("screenshots") or [])
+    shots_html = f'<section class="shots"><h2>What it looks like</h2><div class="shot-row">{shots}</div></section>' if shots else ""
 
     request_body = f"I would like access to {name}.\nThe email address to use:\n"
     report_body = (f"App: {name}\nWhat I was trying to do:\nWhat I saw:\nDevice:\n"
@@ -248,6 +267,7 @@ def app_body(service, entry, helpdoc):
 <p class="status" data-status="{esc(service["id"])}" data-state="unknown"><span class="shape" aria-hidden="true"></span><span class="word">Can't check</span></p>
 <p class="hint" data-hint="{esc(service["id"])}">Status is unavailable. Try it.</p></header>
 <section><h2>What it is for</h2>{about}</section>
+{shots_html}{features_html}{benefits_html}
 <section class="gate"><h2>Get started</h2>
 <details name="gate"><summary class="btn btn-primary">I have an account</summary><div class="gate-body">
 <p>Server address: <code>{esc(service["url"])}</code></p>
@@ -305,6 +325,8 @@ def build_home(catalogue, changelog, helpdoc, out, show_all, today, apps_doc=Non
     for asset in ("style.css", "theme.js"):
         shutil.copy(ROOT / "web" / asset, out / asset)
     shutil.copytree(ROOT / "web" / "js", out / "js")
+    if (ROOT / "web" / "screens").is_dir():
+        shutil.copytree(ROOT / "web" / "screens", out / "screens")
     copy_fonts(out)
     icons = {s["logo"] for s in services if s.get("logo")}
     (out / "icons").mkdir()

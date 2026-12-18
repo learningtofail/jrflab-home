@@ -204,6 +204,36 @@ class BuildTest(unittest.TestCase):
         self.assertTrue(any("store must start with https://" in e
                             for e in bad(lambda a: a["jellyfin"]["apps"][0].update(store="http://x"))))
 
+    def test_app_pages_show_features_and_benefits(self):
+        self.assertEqual(self.run_build(show_all=True), [])
+        for sid in ("jellyfin", "navidrome", "seerr", "immich", "audiobookshelf",
+                    "kavita", "karakeep", "miniflux", "cloud"):
+            html = self.app_page(sid)
+            self.assertIn("What you can do", html, sid)
+            self.assertIn("Why we use it", html, sid)
+            self.assertGreaterEqual(html.count("<li><h3>"), 5, sid)
+
+    def test_apps_validation_flags_bad_features_and_screenshots(self):
+        errs = build.validate_apps(
+            {"jellyfin": {"about": "x", "features": [{"title": "", "text": "t"}],
+                          "screenshots": [{"file": "nope.png", "alt": "a", "caption": "c"}]}},
+            {"jellyfin"})
+        self.assertTrue(any("feature needs" in e for e in errs))
+        self.assertTrue(any("does not exist" in e for e in errs))
+
+    def test_screenshots_render_when_files_exist(self):
+        screens = ROOT / "web" / "screens"
+        screens.mkdir(exist_ok=True)
+        shot = screens / "_test.png"
+        shot.write_bytes(b"\x89PNG\r\n\x1a\n")
+        self.addCleanup(lambda: (shot.unlink(missing_ok=True), screens.rmdir() if not any(screens.iterdir()) else None))
+        self.edit("apps.yaml", lambda d: d["seerr"].update(
+            screenshots=[{"file": "_test.png", "alt": "Seerr home", "caption": "The home screen"}]))
+        self.assertEqual(self.run_build(show_all=True), [])
+        html = self.app_page("seerr")
+        self.assertIn("What it looks like", html)
+        self.assertIn('src="screens/_test.png"', html)
+
 
 if __name__ == "__main__":
     unittest.main()
