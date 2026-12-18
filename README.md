@@ -1,6 +1,6 @@
-# dvara: household home page and admin links (Phase 1)
+# JRF Lab Home: household home page (dvara)
 
-Status: page sources and a manual deploy runbook (`DEPLOY.md`). Nothing is deployed.
+Live at https://home.jrflab.dev/, published from this repository by GitHub Pages. For an overview of the project, see `PROJECT-SUMMARY.md`.
 
 ## Change something
 Edit the files in `content/`, then rebuild.
@@ -19,7 +19,8 @@ and feed data dated now, and serves with the live CSP. Ctrl+C stops it; `--port 
 The page is published by `.github/workflows/pages.yml` on every push to `main`, every 30 minutes (to refresh
 the Today tiles and News) and by hand from the Actions tab. It runs the tests, builds `dist/home`, runs
 `feeds/fetch_feeds.py` and publishes the result. Paths are relative, so the page works at
-`https://<user>.github.io/<repo>/` or on a custom domain. GitHub Pages cannot send headers, so the CSP
+`https://<user>.github.io/<repo>/` or on a custom domain; it is served at `home.jrflab.dev` through a
+Cloudflare CNAME to `learningtofail.github.io` (DNS only, not proxied). GitHub Pages cannot send headers, so the CSP
 travels as a `<meta>` tag (without `frame-ancestors`, which only works as a header).
 
 - Add `TICKETMASTER_KEY` (events) and `NASA_API_KEY` (astronomy picture) under Settings > Secrets and variables > Actions.
@@ -32,8 +33,9 @@ Seerr and Immich are published. For each other service, open its address on a ph
 and over Tailscale, then set `published: true` in `content/catalogue.yaml`.
 
 ## Feeds (Today tiles and News)
-`feeds/fetch_feeds.py` writes `feed.json` and `media/` into `/srv/jrf/status`; sources and feed URLs live in
-`content/feeds.yaml`. Test with `python3 feeds/fetch_feeds.py --check`. Install per `DEPLOY.md`.
+`feeds/fetch_feeds.py` writes `feed.json` and `media/` into the folder given by `--out`; the Pages workflow
+keeps that folder in the Actions cache and copies it into `dist/home/status`. Sources and feed URLs live in
+`content/feeds.yaml`. Test with `python3 feeds/fetch_feeds.py --check`.
 The page CSP stays `default-src 'self'`, so the browser never calls outside APIs: images are downloaded by the fetcher.
 
 ## Look
@@ -51,4 +53,4 @@ It is a JavaScript frontend with no framework and no build tools. `build.py` wri
 - Status file from the health check (Phase 2). Every card reads "Can't check" until then.
 - Check ids in `catalogue.yaml` are empty until the checker exports its list.
 - The admin page has no password of its own yet and is not part of the deploy. Do not serve it without one.
-- No automatic publishing. Deploys are manual, per `DEPLOY.md`.
+- `TICKETMASTER_KEY` and `NASA_API_KEY` are not set yet (see GitHub Pages above).
