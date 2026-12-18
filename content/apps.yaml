@@ -15,7 +15,8 @@ jellyfin:
       pick: true
       where: Android phones, tablets and Android TV. Also free on iPhone and Apple TV.
       why: Ask for a movie or show from inside the app, and see suggestions for titles we do not have yet.
-      store: https://play.google.com/store/search?q=moonfin&c=apps
+      cost: Its store page lists no data collected
+      store: https://play.google.com/store/apps/details?id=org.moonfin.androidtv
     - name: Jellyfin for Android TV
       where: Android TV and Fire TV
       cost: Free
