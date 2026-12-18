@@ -105,6 +105,23 @@ class BuildTest(unittest.TestCase):
             self.assertEqual(re.findall(r'(?:href|src)="/[^"]*"|url\("/|fetch\("/|src: `/', text), [])
         self.assertIn('http-equiv="Content-Security-Policy" content="default-src \'self\'', self.home())
 
+    def test_status_map_is_written_beside_the_site_not_inside_it(self):
+        self.edit("catalogue.yaml", lambda d: d["services"][7].update(checks=["tunnel:cloudflared"]))
+        (self.content / "check-ids.txt").write_text("tunnel:cloudflared\n")
+        self.assertEqual(self.run_build(), [])
+        dist = self.tmp / "dist"
+        data = json.loads((dist / "status-map.json").read_text())
+        self.assertEqual(data["version"], 1)
+        self.assertEqual(data["services"]["seerr"], {"published": True, "checks": ["tunnel:cloudflared"]})
+        self.assertEqual(data["services"]["jellyfin"], {"published": False, "checks": []})
+        self.assertFalse(list((dist / "home").rglob("status-map.json")))
+        self.assertNotIn("tunnel:cloudflared", self.home())
+
+    def test_failed_build_leaves_no_status_map(self):
+        self.edit("help.yaml", lambda d: d["report"].append("Ask about srv-example"))
+        self.assertTrue(self.run_build())
+        self.assertFalse((self.tmp / "dist").exists())
+
     def test_admin_is_optional(self):
         (self.content / "admin.yaml").unlink(missing_ok=True)
         self.assertEqual(self.run_build(), [])

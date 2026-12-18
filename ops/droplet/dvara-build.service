@@ -1,0 +1,24 @@
+[Unit]
+Description=Build and publish the family home page
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=dvara
+Group=dvara
+# Feed keys (TICKETMASTER_KEY, NASA_API_KEY). Optional; systemd reads it as root, so mode 600 is fine.
+EnvironmentFile=-/etc/dvara-feeds.env
+ExecStart=/usr/local/bin/dvara-build
+TimeoutStartSec=10min
+Nice=10
+# The droplet has 1 GiB shared with Kuma and Caddy. A runaway build must not take them down.
+MemoryMax=400M
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/srv/home /opt/dvara
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes

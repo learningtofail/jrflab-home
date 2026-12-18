@@ -28,6 +28,9 @@ travels as a `<meta>` tag (without `frame-ancestors`, which only works as a head
   computer, because they name internal machines; the build skips the admin page when `admin.yaml` is absent.
 - There is no live status on Pages yet: every app reads "Can't check" until something publishes `status/public.json`.
 
+## Droplet hosting
+The page is moving from GitHub Pages to the off-site droplet. Install files, units, the Caddy block and the push-key runbook are in `ops/droplet/`; `README.md` there is the runbook. `build.py` also writes `dist/status-map.json` (service id to health-check ids), which the checker reads and which is never served.
+
 ## Publish a card
 Seerr and Immich are published. For each other service, open its address on a phone on Wi-Fi
 and over Tailscale, then set `published: true` in `content/catalogue.yaml`.

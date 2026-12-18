@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validate content/ and build the two static sites into dist/home and dist/admin."""
+"""Validate content/ and build the two static sites into dist/home and dist/admin, plus dist/status-map.json."""
 import argparse
 import datetime as dt
 import html
@@ -163,6 +163,13 @@ def site_data(catalogue, changelog, helpdoc, services, today):
             "groups": groups, "changes": changes}
 
 
+def status_map(catalogue):
+    """Which health-check ids decide each card. Read by the checker, never served: it stays outside dist/home."""
+    return {"version": 1, "services": {
+        s["id"]: {"published": bool(s["published"]), "checks": [str(c) for c in s["checks"]]}
+        for s in catalogue["services"]}}
+
+
 def embed(data):
     """JSON that is safe inside a <script type="application/json"> element."""
     text = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
@@ -256,6 +263,8 @@ def build(content, dist, show_all=False, today=None):
     errors = leaks(dist / "home", set(helpdoc.get("allowed_addresses", [])))
     if errors:
         shutil.rmtree(dist)
+    else:
+        (dist / "status-map.json").write_text(json.dumps(status_map(catalogue), indent=1) + "\n", encoding="utf-8")
     return errors
 
 

@@ -1,0 +1,28 @@
+# Add this block to /opt/kuma/Caddyfile on the droplet, beside the watch.jrflab.dev block.
+# The Caddy container needs the mount  - /srv/home:/srv/home:ro  (see README.md).
+# Use tabs for indentation in the real file.
+home.jrflab.dev {
+	encode zstd gzip
+	header {
+		Content-Security-Policy "default-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+		Permissions-Policy "geolocation=(), camera=(), microphone=()"
+		-Server
+		# Add after the cutover test passes:
+		# Strict-Transport-Security "max-age=31536000"
+	}
+	# Status and feed files. handle_path strips /status, so /status/public.json is /srv/home/status/public.json.
+	handle_path /status/* {
+		root * /srv/home/status
+		@data path *.json
+		header @data Cache-Control "no-store"
+		file_server
+	}
+	# The page: whichever release the dvara-build timer last linked as "current".
+	handle {
+		root * /srv/home/site/current
+		header Cache-Control "no-cache"
+		file_server
+	}
+}

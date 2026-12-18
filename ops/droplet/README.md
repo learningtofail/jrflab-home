@@ -1,0 +1,92 @@
+# Hosting the family page on the droplet
+
+The droplet's Caddy serves `home.jrflab.dev`. A timer on the droplet builds the page from this repository. The health checker pushes `public.json` to the droplet. Nothing here names an internal machine: keep it that way, because the repository is public.
+
+| File | Installed as | What it does |
+|---|---|---|
+| `dvara-build.sh` | `/usr/local/bin/dvara-build` | Pulls `main`, runs the tests, builds a release, flips the `current` link, refreshes the feeds. A failed test or build leaves the live release alone |
+| `dvara-build.service`, `.timer` | `/etc/systemd/system/` | Runs the script every 15 minutes as user `dvara`, memory capped at 400 MB |
+| `home_status_write.py` | `/usr/local/bin/home-status-write` | The only thing the push key can run. Checks `public.json` against an allowlist and replaces it atomically |
+| `preflight.sh`, `install.sh` | run from the checkout | Read-only checks, then the whole one-time setup |
+| `Caddyfile.home` | block in the droplet's Caddyfile | Serves the page and `/status/*` with security headers |
+
+Layout on the droplet: `/srv/home/site/releases/<time>` (last 5), `/srv/home/site/current` (link), `/srv/home/status/` (`public.json` from the checker, `feed.json` and `media/` from the feed fetcher), `/srv/home/site/status-map.json` (service id to check ids; never served).
+
+## Quick path (on the droplet)
+
+    sudo apt-get install -y git
+    git clone https://github.com/learningtofail/jrflab-home /tmp/jrflab-home && cd /tmp/jrflab-home/ops/droplet
+    sudo sh preflight.sh                                   # read-only checks; fix any WARN first
+    sudo sh install.sh --push-key 'ssh-ed25519 AAAA... home-status-push'
+
+`install.sh` does everything in the sections below, in order, and is safe to run again. It stages at `home-next.jrflab.dev`; after the staging tests pass, run it once more with `--name home.jrflab.dev` for the cutover. It appends a block to the Caddyfile after a backup, and restores the backup if Caddy rejects it. The sections below are the same steps by hand.
+
+## One-time setup (on the droplet)
+
+    sudo apt-get install -y git python3-yaml
+    sudo adduser --system --group --home /opt/dvara --shell /usr/sbin/nologin dvara
+    sudo adduser --system --group --home /var/lib/homestatus --shell /bin/sh homestatus
+    sudo usermod -aG dvara homestatus
+    sudo install -d -o dvara -g dvara -m 755 /srv/home /srv/home/site
+    sudo install -d -o dvara -g dvara -m 2775 /srv/home/status
+    sudo -u dvara git clone https://github.com/learningtofail/jrflab-home /opt/dvara/repo
+
+`homestatus` needs a real shell only because sshd runs a forced command through it; the key restrictions below are what keep it harmless. If `sudo sshd -T | grep -i allowusers` shows a list, add `homestatus`.
+
+    cd /opt/dvara/repo/ops/droplet
+    sudo install -m 755 dvara-build.sh /usr/local/bin/dvara-build
+    sudo install -m 755 home_status_write.py /usr/local/bin/home-status-write
+    sudo install -m 644 dvara-build.service dvara-build.timer /etc/systemd/system/
+    sudo install -m 600 /dev/null /etc/dvara-feeds.env     # then add TICKETMASTER_KEY=... and NASA_API_KEY=... with an editor
+    sudo systemctl daemon-reload
+    sudo systemctl start dvara-build.service               # first build by hand
+    journalctl -u dvara-build.service -n 30 --no-pager
+    sudo systemctl enable --now dvara-build.timer
+
+Scripts are installed as copies on purpose: a `git pull` must never change a script while it runs. After changing one in the repository, run its `install` line again.
+
+## Caddy
+
+In `/opt/kuma/docker-compose.yml`, add this under the `caddy` service's `volumes`:
+
+    - /srv/home:/srv/home:ro
+
+Paste `Caddyfile.home` into `/opt/kuma/Caddyfile` (tabs, not spaces), then:
+
+    cd /opt/kuma
+    sudo docker compose up -d
+    sudo docker compose exec caddy caddy validate --config /etc/caddy/Caddyfile
+    sudo docker compose restart caddy
+    curl -sI https://home-next.jrflab.dev | head -20       # check the served headers, not just the file
+
+Stage under `home-next.jrflab.dev` first: add a DNS-only A record for it in Cloudflare, and use that name in the block. Switch the block's name to `home.jrflab.dev` only at cutover. Never edit the Caddyfile with `sed -i` (a bind-mounted file can stay on its old copy); rewrite it with an editor, then check the served headers.
+
+## Push key (health checker to droplet)
+
+On the health checker host, one time:
+
+    ssh-keygen -t ed25519 -f ~/.ssh/home_status -C home-status-push -N ""
+
+The key has no passphrase because it runs unattended. It can run one program that writes one validated file, and nothing else. On the droplet, with the public half in place of `<PUBLIC KEY>`:
+
+    sudo install -d -o homestatus -g homestatus -m 700 /var/lib/homestatus/.ssh
+    echo 'restrict,command="/usr/local/bin/home-status-write" <PUBLIC KEY>' | sudo -u homestatus tee /var/lib/homestatus/.ssh/authorized_keys
+    sudo chmod 600 /var/lib/homestatus/.ssh/authorized_keys
+
+Do not add `from=`: the house address changes. `restrict` turns off shells, forwarding and a terminal.
+
+Optional freshness monitor: put a Kuma push URL (https only) in `/etc/home-status/ping-url`, owned by root, group `homestatus`, mode 640. The writer fetches it after each good push and never prints it.
+
+## Push tests (run from the health checker host)
+
+    printf '{"version":1,"generated":"%s","maintenance":false,"services":[{"id":"seerr","state":"working","cause":""}]}' "$(date -u +%FT%TZ)" \
+      | ssh -i ~/.ssh/home_status homestatus@watch.jrflab.dev
+    echo $?                                                 # 0, and https://home-next.jrflab.dev/status/public.json shows it
+    echo 'nope' | ssh -i ~/.ssh/home_status homestatus@watch.jrflab.dev; echo $?     # 2, old file unchanged
+    ssh -i ~/.ssh/home_status homestatus@watch.jrflab.dev id </dev/null              # prints "rejected", never a uid
+    ssh -i ~/.ssh/home_status -L 9999:127.0.0.1:80 -N homestatus@watch.jrflab.dev    # refused (restrict)
+
+## Roll back
+
+Page: `ln -sfn releases/<older release> /srv/home/site/current.new && mv -T /srv/home/site/current.new /srv/home/site/current` (as `dvara`), and `sudo systemctl stop dvara-build.timer` until the cause is fixed.
+Hosting: point the `home` record back at GitHub Pages (see `PROJECT-SUMMARY.md`).
