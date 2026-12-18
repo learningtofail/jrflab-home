@@ -7,6 +7,10 @@ It can write one file and nothing else. A rejected push leaves the previous file
 
     Exit 0  written          Exit 2  rejected (the reason goes to stderr)
 
+Only cards that status-map.json (written by the site build) marks published are kept; any other id is dropped, so a
+service that is not on the family page never appears in the public file. If the map cannot be read the push is
+rejected and the old file stays.
+
 Optional: if the file named by HOME_STATUS_PING holds a URL, it is fetched once after a good write (a Kuma push
 monitor for freshness). The URL is a secret and is never printed. A failed ping never fails the write.
 """
@@ -19,7 +23,7 @@ import tempfile
 import urllib.request
 from pathlib import Path
 
-VERSION = "2026-12-18_1400"
+VERSION = "2026-12-18_1445"
 MAX_BYTES = 64 * 1024
 MAX_SERVICES = 60
 STATES = ("working", "problems", "down", "unknown")
@@ -28,6 +32,7 @@ ID = re.compile(r"[a-z0-9-]{1,40}")
 FUTURE_SLACK = dt.timedelta(minutes=5)
 OUT_DIR = Path(os.environ.get("HOME_STATUS_DIR", "/srv/home/status"))
 PING_FILE = Path(os.environ.get("HOME_STATUS_PING", "/etc/home-status/ping-url"))
+MAP_FILE = Path(os.environ.get("HOME_STATUS_MAP", "/srv/home/site/status-map.json"))
 
 
 class Rejected(ValueError):
@@ -79,6 +84,15 @@ def check(raw, now):
             "maintenance": data["maintenance"], "services": clean}
 
 
+def published_ids(map_file):
+    """The card ids the site build marked published. Fails closed: no readable map means nothing is written."""
+    try:
+        cards = json.loads(Path(map_file).read_text(encoding="utf-8"))["services"]
+        return {sid for sid, card in cards.items() if card.get("published") is True}
+    except (OSError, ValueError, KeyError, AttributeError, TypeError):
+        raise Rejected("status map is unreadable")
+
+
 def write_atomic(doc, out_dir):
     out_dir.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(prefix=".public.", suffix=".tmp", dir=out_dir)
@@ -104,8 +118,10 @@ def ping(path):
         pass  # a missing or failing monitor must not block status
 
 
-def run(raw, out_dir=OUT_DIR, now=None, ping_file=PING_FILE, pinger=ping):
+def run(raw, out_dir=OUT_DIR, now=None, ping_file=PING_FILE, pinger=ping, map_file=MAP_FILE):
     doc = check(raw, now or dt.datetime.now(dt.timezone.utc))
+    allowed = published_ids(map_file)
+    doc["services"] = [entry for entry in doc["services"] if entry["id"] in allowed]
     write_atomic(doc, out_dir)
     pinger(ping_file)
     return doc

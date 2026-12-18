@@ -29,7 +29,7 @@ travels as a `<meta>` tag (without `frame-ancestors`, which only works as a head
 - There is no live status on Pages yet: every app reads "Can't check" until something publishes `status/public.json`.
 
 ## Droplet hosting
-The page is moving from GitHub Pages to the off-site droplet. Install files, units, the Caddy block and the push-key runbook are in `ops/droplet/`; `README.md` there is the runbook. `build.py` also writes `dist/status-map.json` (service id to health-check ids), which the checker reads and which is never served.
+The page is moving from GitHub Pages to the off-site droplet. Install files, units, the Caddy block and the push-key runbook are in `ops/droplet/`; `README.md` there is the runbook. `build.py` also writes `dist/status-map.json` (card id to `published`), which the droplet's status writer reads to drop any card that is not published. It is never served. The checker ties its own checks to cards in its private inventory (`cards = ["seerr"]`), so no address, port or host name is ever committed here.
 
 ## Publish a card
 Seerr and Immich are published. For each other service, open its address on a phone on Wi-Fi
@@ -54,6 +54,6 @@ It is a JavaScript frontend with no framework and no build tools. `build.py` wri
 
 ## Not done
 - Status file from the health check (Phase 2). Every card reads "Can't check" until then.
-- Check ids in `catalogue.yaml` are empty until the checker exports its list.
+- Card ids in `catalogue.yaml` must match the `cards` tags in the checker's private inventory.
 - The admin page has no password of its own yet and is not part of the deploy. Do not serve it without one.
 - `TICKETMASTER_KEY` and `NASA_API_KEY` are not set yet (see GitHub Pages above).

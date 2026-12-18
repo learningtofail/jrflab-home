@@ -10,7 +10,7 @@ The droplet's Caddy serves `home.jrflab.dev`. A timer on the droplet builds the 
 | `preflight.sh`, `install.sh` | run from the checkout | Read-only checks, then the whole one-time setup |
 | `Caddyfile.home` | block in the droplet's Caddyfile | Serves the page and `/status/*` with security headers |
 
-Layout on the droplet: `/srv/home/site/releases/<time>` (last 5), `/srv/home/site/current` (link), `/srv/home/status/` (`public.json` from the checker, `feed.json` and `media/` from the feed fetcher), `/srv/home/site/status-map.json` (service id to check ids; never served).
+Layout on the droplet: `/srv/home/site/releases/<time>` (last 5), `/srv/home/site/current` (link), `/srv/home/status/` (`public.json` from the checker, `feed.json` and `media/` from the feed fetcher), `/srv/home/site/status-map.json` (card id to `published`; read by the status writer, never served).
 
 ## Quick path (on the droplet)
 

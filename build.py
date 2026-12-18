@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parent
 CSP = "default-src 'self'; base-uri 'none'; form-action 'none'"
 TYPES = ("New", "Changed", "Fixed", "Planned maintenance", "Removed")
 FIELDS = ("id", "name", "icon", "category", "monogram", "access", "published", "url",
-          "description", "at_home", "away", "needs", "setup", "checks")
+          "description", "at_home", "away", "needs", "setup")
 ACCESS = ("Home or Tailscale", "Anywhere", "Home only")
 NODE_NAMES = re.compile(r"\b(srv-[a-z]+|lxc-[a-z]+)\b")
 ADDRESS = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
@@ -46,7 +46,7 @@ def load(path):
         return yaml.safe_load(handle) or {}
 
 
-def validate(catalogue, changelog, check_ids):
+def validate(catalogue, changelog):
     errors, seen = [], set()
     for service in catalogue.get("services", []):
         sid = service.get("id", "?")
@@ -71,11 +71,6 @@ def validate(catalogue, changelog, check_ids):
             errors.append(f"{sid}: access must be one of {', '.join(ACCESS)}")
         if not str(service["url"]).startswith("https://"):
             errors.append(f"{sid}: url must start with https://")
-        for check in service["checks"]:
-            if check_ids is None:
-                errors.append(f"{sid}: lists check {check} but content/check-ids.txt is absent")
-            elif check not in check_ids:
-                errors.append(f"{sid}: check id {check} does not exist")
     if not str(catalogue.get("web_search", "")).startswith("https://"):
         errors.append("web_search must start with https://")
     for number, entry in enumerate(changelog.get("entries") or [], 1):
@@ -164,10 +159,12 @@ def site_data(catalogue, changelog, helpdoc, services, today):
 
 
 def status_map(catalogue):
-    """Which health-check ids decide each card. Read by the checker, never served: it stays outside dist/home."""
-    return {"version": 1, "services": {
-        s["id"]: {"published": bool(s["published"]), "checks": [str(c) for c in s["checks"]]}
-        for s in catalogue["services"]}}
+    """Which card ids exist and which are published. Read by the droplet's status writer, never served.
+
+    The checker tags its own checks with these card ids in its private inventory, so no internal address,
+    port or host name is ever written into this repository.
+    """
+    return {"version": 1, "services": {s["id"]: {"published": bool(s["published"])} for s in catalogue["services"]}}
 
 
 def embed(data):
@@ -250,9 +247,7 @@ def build(content, dist, show_all=False, today=None):
     catalogue = load(content / "catalogue.yaml")
     changelog = load(content / "changelog.yaml")
     helpdoc = load(content / "help.yaml")
-    ids_file = content / "check-ids.txt"
-    check_ids = set(ids_file.read_text().split()) if ids_file.exists() else None
-    errors = validate(catalogue, changelog, check_ids)
+    errors = validate(catalogue, changelog)
     if errors:
         return errors
     if dist.exists():

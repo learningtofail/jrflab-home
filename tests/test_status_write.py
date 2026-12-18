@@ -26,9 +26,15 @@ class WriterTest(unittest.TestCase):
         self.out = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.out)
         self.pings = []
+        self.map = self.out.parent / f"{self.out.name}-map.json"
+        self.addCleanup(self.map.unlink, missing_ok=True)
+        self.set_map({"seerr": True, "immich": True})
+
+    def set_map(self, cards):
+        self.map.write_text(json.dumps({"version": 1, "services": {k: {"published": v} for k, v in cards.items()}}))
 
     def push(self, raw):
-        return writer.run(raw, self.out, NOW, Path("/nonexistent"), lambda p: self.pings.append(p))
+        return writer.run(raw, self.out, NOW, Path("/nonexistent"), lambda p: self.pings.append(p), self.map)
 
     def public(self):
         return json.loads((self.out / "public.json").read_text())
@@ -44,6 +50,30 @@ class WriterTest(unittest.TestCase):
         self.push(raw)
         self.assertEqual(self.public()["generated"], "2026-12-18T17:58:00Z")
         self.assertEqual(self.public()["services"], [{"id": "seerr", "state": "working", "cause": ""}])
+
+    def test_unpublished_and_unknown_cards_are_dropped(self):
+        self.set_map({"seerr": True, "immich": False})
+        self.push(doc(services=[{"id": "seerr", "state": "working"}, {"id": "immich", "state": "down"},
+                                {"id": "karakeep", "state": "working"}]))
+        self.assertEqual(self.public()["services"], [{"id": "seerr", "state": "working", "cause": ""}])
+
+    def test_card_flagged_with_a_non_true_value_is_not_published(self):
+        self.map.write_text(json.dumps({"version": 1, "services": {"seerr": {"published": "yes"}, "immich": {}}}))
+        self.push(doc())
+        self.assertEqual(self.public()["services"], [])
+
+    def test_unreadable_map_rejects_and_keeps_the_old_file(self):
+        self.push(doc())
+        before = (self.out / "public.json").read_bytes()
+        for bad in (None, "not json", '{"version": 1}', '{"services": []}'):
+            if bad is None:
+                self.map.unlink()
+            else:
+                self.map.write_text(bad)
+            with self.assertRaises(writer.Rejected) as caught:
+                self.push(doc())
+            self.assertIn("status map is unreadable", str(caught.exception))
+        self.assertEqual((self.out / "public.json").read_bytes(), before)
 
     def reject(self, raw, text):
         self.push(doc())  # a good file is already live

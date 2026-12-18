@@ -50,15 +50,6 @@ class BuildTest(unittest.TestCase):
         self.assertEqual(self.run_build(show_all=True), [])
         self.assertEqual(len(self.ids()), 9)
 
-    def test_unknown_check_id_fails(self):
-        (self.content / "check-ids.txt").write_text("real:one\n")
-        self.edit("catalogue.yaml", lambda d: d["services"][0].update(checks=["made:up"]))
-        self.assertIn("jellyfin: check id made:up does not exist", self.run_build())
-
-    def test_checks_without_id_list_fail(self):
-        self.edit("catalogue.yaml", lambda d: d["services"][0].update(checks=["real:one"]))
-        self.assertEqual(len(self.run_build()), 1)
-
     def test_host_name_on_family_page_fails(self):
         self.edit("help.yaml", lambda d: d["report"].append("Ask about srv-example"))
         self.assertTrue(any("srv-example" in e for e in self.run_build()))
@@ -106,16 +97,13 @@ class BuildTest(unittest.TestCase):
         self.assertIn('http-equiv="Content-Security-Policy" content="default-src \'self\'', self.home())
 
     def test_status_map_is_written_beside_the_site_not_inside_it(self):
-        self.edit("catalogue.yaml", lambda d: d["services"][7].update(checks=["tunnel:cloudflared"]))
-        (self.content / "check-ids.txt").write_text("tunnel:cloudflared\n")
         self.assertEqual(self.run_build(), [])
         dist = self.tmp / "dist"
         data = json.loads((dist / "status-map.json").read_text())
         self.assertEqual(data["version"], 1)
-        self.assertEqual(data["services"]["seerr"], {"published": True, "checks": ["tunnel:cloudflared"]})
-        self.assertEqual(data["services"]["jellyfin"], {"published": False, "checks": []})
+        self.assertEqual(data["services"]["seerr"], {"published": True})
+        self.assertEqual(data["services"]["jellyfin"], {"published": False})
         self.assertFalse(list((dist / "home").rglob("status-map.json")))
-        self.assertNotIn("tunnel:cloudflared", self.home())
 
     def test_failed_build_leaves_no_status_map(self):
         self.edit("help.yaml", lambda d: d["report"].append("Ask about srv-example"))

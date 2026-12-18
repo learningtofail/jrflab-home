@@ -37,7 +37,7 @@ Light theme by default. Each reader can switch to dark, and the choice stays on 
 | `web/icons/`, `web/fonts/` | App icons, and the self-hosted fonts (Archivo, Atkinson Hyperlegible and JetBrains Mono, under the SIL OFL), with credits |
 | `feeds/fetch_feeds.py` | Fetches every Today source and writes `status/feed.json`, plus images in `status/media/`. Each source has its own cache time (`ttl_minutes`) and hide-after age (`max_age_minutes`) |
 | `preview.py` | A local preview with made-up status and feed data, at http://127.0.0.1:8780/ |
-| `tests/` | 31 unittest tests: the build, the leak check, the feeds and the preview |
+| `tests/` | 41 unittest tests: the build, the leak check, the feeds and the preview |
 
 **Security:** the Content Security Policy (CSP) is `default-src 'self'`, set in a `<meta>` tag because GitHub Pages can't send headers. The browser never calls outside services. The fetcher downloads everything, images included, ahead of time.
 

@@ -1,6 +1,6 @@
 # One block per household card. `published: true` only after the address opens
 # on a real phone, on Wi-Fi and (where needed) over Tailscale.
-# `checks` lists health-check ids; fill it in Phase 2, once the checker exports them.
+# A card's `id` is also its health-check tag: the checker's private inventory names the same id (cards = ["seerr"]).
 # `logo`: an icon file in web/icons/ (name without .svg), optional. `logo_plate: dark` for a white logo. `monogram`: letters shown when there is no logo. `access`: Home or Tailscale, Anywhere, or Home only.
 # Where "Search the web" sends a query; the query is appended to this address.
 web_search: https://duckduckgo.com/?q=
@@ -30,7 +30,6 @@ services:
       - TV, install the Jellyfin app. Laptop, use the web browser.
       - Server address https://jellyfin.jrflab.dev, then sign in.
       - It works when a video plays.
-    checks: []
 
   - id: navidrome
     name: Navidrome
@@ -49,7 +48,6 @@ services:
       - Phone, install "Substreamer". Laptop, use the web browser.
       - Server address https://navidrome.jrflab.dev, then sign in.
       - It works when a song plays.
-    checks: []
 
   - id: audiobookshelf
     name: Audiobookshelf
@@ -68,7 +66,6 @@ services:
       - Android, install "Audiobookshelf". iPhone, install "AudioBooth". Laptop, use the web browser.
       - Server address https://audiobookshelf.jrflab.dev, then sign in.
       - It works when an episode plays.
-    checks: []
 
   - id: kavita
     name: Kavita
@@ -87,7 +84,6 @@ services:
       - Use the web browser on any device. No app needed.
       - Open https://kavita.jrflab.dev and sign in.
       - It works when a page of a book opens.
-    checks: []
 
   - id: miniflux
     name: Miniflux
@@ -106,7 +102,6 @@ services:
       - Use the web browser on any device. No app needed.
       - Open https://miniflux.jrflab.dev and sign in.
       - It works when your feed list opens.
-    checks: []
 
   - id: karakeep
     name: Karakeep
@@ -126,7 +121,6 @@ services:
       - Use the web browser on any device. No app needed.
       - Open https://karakeep.jrflab.dev and sign in.
       - It works when a saved link appears in your list.
-    checks: []
 
   - id: cloud
     name: Cloud
@@ -145,7 +139,6 @@ services:
       - Use the web browser on any device.
       - Open https://cloud.jrflab.dev and sign in.
       - It works when your files open.
-    checks: []
 
   - id: seerr
     name: Seerr
@@ -164,7 +157,6 @@ services:
       - Use the web browser on any device.
       - Open https://seerr.jrflab.dev, enter your email, then the code sent to it.
       - Sign in to Seerr. It works when you can search for a title.
-    checks: []
 
   - id: immich
     name: Immich
@@ -183,4 +175,3 @@ services:
       - Phone, install "Immich". Laptop, use the web browser.
       - Server address https://immich.jrflab.dev, then sign in.
       - Turn on backup. It works when a new photo appears on the web page.
-    checks: []
