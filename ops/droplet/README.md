@@ -61,6 +61,19 @@ Paste `Caddyfile.home` into `/opt/kuma/Caddyfile` (tabs, not spaces), then:
 
 Stage under `home-next.jrflab.dev` first: add a DNS-only A record for it in Cloudflare, and use that name in the block. Switch the block's name to `home.jrflab.dev` only at cutover. Never edit the Caddyfile with `sed -i` (a bind-mounted file can stay on its old copy); rewrite it with an editor, then check the served headers.
 
+## Alerts (opt-in web push)
+
+After `install.sh`, from the checkout on the droplet:
+
+    cd /opt/dvara/repo && sudo -u dvara git pull
+    sudo sh ops/droplet/install-push.sh
+
+It installs `python3-cryptography`, a `dvara-push` user, the `home-push` program, a service for the API (unix socket `/srv/home/run/push.sock`) and a timer that checks for changes every minute. The first run prints the alert code once. Read it later with `sudo cat /etc/dvara-push/code`; replace it with `sudo sh ops/droplet/install-push.sh --new-code`. Devices already turned on keep working.
+
+Day to day: `sudo home-push list` shows each device's name, statuses, services and quiet hours (never the push address); `sudo home-push remove ID` removes one. `journalctl -u dvara-push-notify -n 20` shows what the notifier did. Nobody gets alerts until they turn them on from the Alerts page on their own device, and the API refuses unknown codes (five wrong tries locks that address for ten minutes).
+
+iPhone and iPad: alerts work only from the page added to the Home Screen (iOS 16.4 or later). If Apple rejects the signing contact, set `Environment=HOME_PUSH_SUBJECT=mailto:...` in `dvara-push.service` and `dvara-push-notify.service` to an alias address.
+
 ## Push key (health checker to droplet)
 
 On the health checker host, one time:

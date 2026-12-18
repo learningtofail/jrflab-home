@@ -366,3 +366,20 @@ li { overflow-wrap:anywhere; }
 .app-page .shot-row figure { margin: 0; flex: 0 0 min(100%, 22rem); scroll-snap-align: start; }
 .app-page .shot-row img { width: 100%; height: auto; border: 1px solid var(--line, #d9d9d9); border-radius: 0.75rem; display: block; }
 .app-page .shot-row figcaption { font-size: 0.9rem; margin-top: 0.35rem; }
+
+/* Alerts page */
+.alerts-page form { display: grid; gap: 1rem; max-width: 34rem; }
+.alerts-page fieldset { border: 1px solid var(--line); border-radius: 0.75rem; padding: 0.75rem 1rem 1rem; margin: 0; }
+.alerts-page legend { font-weight: 700; padding: 0 0.35rem; }
+.alerts-page label.check { display: flex; gap: 0.6rem; align-items: center; margin: 0.4rem 0; min-height: 2.25rem; }
+.alerts-page input[type="checkbox"], .alerts-page input[type="radio"] { width: 1.25rem; height: 1.25rem; flex: none; }
+.alerts-page input[type="text"], .alerts-page input[type="time"] { font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--line-strong); border-radius: 0.5rem; padding: 0.5rem 0.65rem; min-height: 2.5rem; }
+.alerts-page input[type="text"] { width: 100%; box-sizing: border-box; display: block; margin-top: 0.25rem; }
+.alerts-page input:focus-visible, .alerts-page button:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+.alerts-page .service-picks { margin-left: 1.85rem; }
+.alerts-page .buttons { display: flex; flex-wrap: wrap; gap: 0.6rem; margin: 0; }
+.alerts-page .small { font-size: 0.9rem; color: var(--muted); margin: 0.25rem 0 0; }
+.alerts-note:empty { display: none; }
+.alerts-note { border-radius: 0.6rem; padding: 0.6rem 0.85rem; background: var(--surface-2); border: 1px solid var(--line); }
+.alerts-note[data-kind="error"] { border-color: var(--down); }
+.alerts-note[data-kind="ok"] { border-color: var(--up); }

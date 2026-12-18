@@ -168,7 +168,7 @@ def slug(text):
 
 
 def masthead(home=True):
-    links = ('<a href="help.html">Help and setup</a><a href="#changes">What changed</a>' if home
+    links = ('<a href="alerts.html">Alerts</a><a href="help.html">Help and setup</a><a href="#changes">What changed</a>' if home
              else '<a href="./">Back to Home</a>')
     return f"""<header class="mast"><div class="mast-inner">
 <a class="wordmark" href="./">jrflab home<b>.</b></a>
@@ -295,6 +295,48 @@ def app_body(service, entry, helpdoc):
 </main>"""
 
 
+def alerts_body(services):
+    boxes = "".join(
+        f'<label class="check"><input type="checkbox" name="service" value="{esc(s["id"])}"> {esc(s["name"])}</label>'
+        for s in services)
+    return f"""{masthead(home=False)}
+<main class="sheet alerts-page">
+<h1>Alerts</h1>
+<p>Get a notification on this device when a service goes down or comes back. Alerts are off until you turn them on,
+and they only apply to the device you turn them on from.</p>
+<p id="alerts-note" class="alerts-note" role="status" aria-live="polite"></p>
+<form id="alerts-form" hidden>
+<div id="alerts-code-row"><label for="alerts-code">Alert code from the admin</label>
+<input id="alerts-code" name="code" type="text" autocomplete="off" autocapitalize="none" spellcheck="false"></div>
+<div><label for="alerts-label">Device name (optional, helps the admin)</label>
+<input id="alerts-label" name="label" type="text" maxlength="30" autocomplete="off"></div>
+<fieldset><legend>Tell me when a service is</legend>
+<label class="check"><input type="checkbox" name="state" value="down" checked> Down</label>
+<label class="check"><input type="checkbox" name="state" value="problems"> Having problems</label>
+<label class="check"><input type="checkbox" name="state" value="recovered" checked> Back up</label>
+</fieldset>
+<fieldset><legend>Which services</legend>
+<label class="check"><input type="radio" name="scope" value="all" checked> All of them</label>
+<label class="check"><input type="radio" name="scope" value="some"> Only the ones I choose</label>
+<div id="alerts-services" class="service-picks" hidden>{boxes}</div>
+</fieldset>
+<fieldset><legend>Quiet hours</legend>
+<label class="check"><input type="checkbox" name="quiet"> No alerts during quiet hours</label>
+<div id="alerts-quiet-times" hidden>
+<p><label for="alerts-start">From</label> <input id="alerts-start" name="start" type="time" value="22:00">
+<label for="alerts-end">to</label> <input id="alerts-end" name="end" type="time" value="07:00"></p>
+<p class="small">Uses this device's time zone (<span id="alerts-zone"></span>). If something is still wrong when quiet hours end, you get one summary.</p>
+</div>
+</fieldset>
+<p class="buttons"><button class="btn btn-primary" type="submit" id="alerts-save">Turn on alerts</button>
+<button class="btn" type="button" id="alerts-test" hidden>Send a test</button>
+<button class="btn" type="button" id="alerts-off" hidden>Turn off alerts</button></p>
+<p class="small">"Having problems" can come and go, so it may be noisy. If alerts stop arriving, open this page and turn them on again.</p>
+</form>
+<noscript><p>Alerts need JavaScript.</p></noscript>
+</main>"""
+
+
 def build_home(catalogue, changelog, helpdoc, out, show_all, today, apps_doc=None):
     services = [s for s in catalogue["services"] if s["published"] or show_all]
     data = site_data(catalogue, changelog, helpdoc, services, today)
@@ -331,6 +373,10 @@ def build_home(catalogue, changelog, helpdoc, out, show_all, today, apps_doc=Non
             page(s["name"], app_body(s, apps.get(s["id"]) or {}, helpdoc), '<script type="module" src="js/app.js"></script>\n'),
             encoding="utf-8")
     (out / "help.html").write_text(page("Help and setup", body, '<script type="module" src="js/help.js"></script>\n'), encoding="utf-8")
+    (out / "alerts.html").write_text(
+        page("Alerts", alerts_body(services), '<script type="module" src="js/alerts.js"></script>\n'), encoding="utf-8")
+    listed = [{"id": s["id"], "name": s["name"], "page": f"app-{s['id']}.html"} for s in services]
+    (out / "services.json").write_text(json.dumps({"services": listed}, indent=1) + "\n", encoding="utf-8")   # names for alert text
     for asset in ("style.css", "theme.js", "pwa.js"):
         shutil.copy(ROOT / "web" / asset, out / asset)
     shutil.copytree(ROOT / "web" / "js", out / "js")

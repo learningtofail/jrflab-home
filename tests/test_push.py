@@ -1,0 +1,482 @@
+import datetime as dt
+import http.client
+import json
+import os
+import shutil
+import socket
+import sys
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import ec, utils
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "ops" / "droplet"))
+import home_push as push  # noqa: E402
+
+try:
+    import http_ece
+except ImportError:  # the reference decryptor is optional; the independent check below is skipped without it
+    http_ece = None
+
+NOW = dt.datetime(2026, 12, 19, 18, 0, tzinfo=dt.timezone.utc)   # 13:00 in Toronto
+ENDPOINT = "https://fcm.googleapis.com/fcm/send/abc123"
+SERVICES = {"services": [{"id": "jellyfin", "name": "Jellyfin", "page": "app-jellyfin.html"},
+                         {"id": "navidrome", "name": "Navidrome", "page": "app-navidrome.html"},
+                         {"id": "seerr", "name": "Seerr", "page": "app-seerr.html"},
+                         {"id": "immich", "name": "Immich", "page": "app-immich.html"}]}
+
+
+def device(endpoint=ENDPOINT):
+    """A browser's side of a push subscription: its private key and the JSON the page would send."""
+    private = ec.generate_private_key(ec.SECP256R1())
+    auth = os.urandom(16)
+    sub = {"endpoint": endpoint, "keys": {"p256dh": push.b64e(push.point_bytes(private.public_key())),
+                                          "auth": push.b64e(auth)}}
+    return private, auth, sub
+
+
+def decrypt(body, private, auth):
+    """Browser-side decryption of an aes128gcm push body (RFC 8291), written separately from encrypt()."""
+    salt, idlen = body[:16], body[20]
+    as_public, sealed = body[21:21 + idlen], body[21 + idlen:]
+    ua_public = push.point_bytes(private.public_key())
+    shared = private.exchange(ec.ECDH(), ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), as_public))
+    ikm = HKDF(hashes.SHA256(), 32, auth, b"WebPush: info\x00" + ua_public + as_public).derive(shared)
+    cek = HKDF(hashes.SHA256(), 16, salt, b"Content-Encoding: aes128gcm\x00").derive(ikm)
+    nonce = HKDF(hashes.SHA256(), 12, salt, b"Content-Encoding: nonce\x00").derive(ikm)
+    plain = AESGCM(cek).decrypt(nonce, sealed, None)
+    assert plain.endswith(b"\x02")
+    return plain[:-1]
+
+
+class CryptoTest(unittest.TestCase):
+    def test_encrypt_round_trip(self):
+        private, auth, sub = device()
+        body = push.encrypt(b'{"title":"Hi"}', push.b64d(sub["keys"]["p256dh"]), auth)
+        self.assertEqual(decrypt(body, private, auth), b'{"title":"Hi"}')
+
+    @unittest.skipIf(http_ece is None, "http_ece not installed")
+    def test_reference_library_can_read_our_message(self):
+        private, auth, sub = device()
+        body = push.encrypt("Down: Jellyfin".encode(), push.b64d(sub["keys"]["p256dh"]), auth)
+        plain = http_ece.decrypt(body, private_key=private, auth_secret=auth, version="aes128gcm")
+        self.assertEqual(plain, b"Down: Jellyfin")
+
+    def test_message_has_the_standard_header(self):
+        _, auth, sub = device()
+        body = push.encrypt(b"x", push.b64d(sub["keys"]["p256dh"]), auth)
+        self.assertEqual(int.from_bytes(body[16:20], "big"), 4096)
+        self.assertEqual(body[20], 65)
+        self.assertEqual(body[21], 4)   # uncompressed point
+
+    def test_vapid_token_verifies(self):
+        key = ec.generate_private_key(ec.SECP256R1())
+        header = push.vapid_authorization(key, "https://fcm.googleapis.com/fcm/send/abc", now=1_800_000_000)
+        token, pub = header[len("vapid t="):].split(", k=")
+        head, claims, sig = token.split(".")
+        self.assertEqual(json.loads(push.b64d(head)), {"typ": "JWT", "alg": "ES256"})
+        body = json.loads(push.b64d(claims))
+        self.assertEqual(body["aud"], "https://fcm.googleapis.com")
+        self.assertEqual(body["sub"], push.SUBJECT)
+        self.assertLessEqual(body["exp"] - 1_800_000_000, 24 * 3600)
+        raw = push.b64d(sig)
+        self.assertEqual(len(raw), 64)
+        der = utils.encode_dss_signature(int.from_bytes(raw[:32], "big"), int.from_bytes(raw[32:], "big"))
+        key.public_key().verify(der, f"{head}.{claims}".encode(), ec.ECDSA(hashes.SHA256()))
+        self.assertEqual(push.b64d(pub), push.point_bytes(key.public_key()))
+
+    def test_deliver_maps_push_service_answers(self):
+        key = ec.generate_private_key(ec.SECP256R1())
+        _, _, raw = device()
+        sub = push.check_subscription(raw)
+
+        class Opener:
+            def __init__(self, code):
+                self.code = code
+                self.request = None
+
+            def open(self, request, timeout=None):
+                self.request = request
+                if self.code >= 300:
+                    import urllib.error
+                    raise urllib.error.HTTPError(request.full_url, self.code, "x", {}, None)
+                return type("R", (), {"close": lambda s: None})()
+
+        ok = Opener(201)
+        push.deliver(sub, {"title": "x"}, key, opener=ok)
+        self.assertEqual(ok.request.get_header("Content-encoding"), "aes128gcm")
+        self.assertTrue(ok.request.get_header("Authorization").startswith("vapid t="))
+        for code in (404, 410):
+            with self.assertRaises(push.Gone):
+                push.deliver(sub, {"title": "x"}, key, opener=Opener(code))
+        for code in (429, 500, 302):
+            with self.assertRaises(push.DeliveryError):
+                push.deliver(sub, {"title": "x"}, key, opener=Opener(code))
+
+
+class ValidationTest(unittest.TestCase):
+    def sub(self, **changes):
+        _, _, raw = device()
+        raw.update(changes)
+        return raw
+
+    def test_accepts_the_real_push_services(self):
+        for endpoint in ("https://fcm.googleapis.com/fcm/send/x", "https://updates.push.services.mozilla.com/wpush/v2/x",
+                         "https://web.push.apple.com/QAbC", "https://wns2-par02p.notify.windows.com/w/?token=x"):
+            push.check_subscription(self.sub(endpoint=endpoint))
+
+    def test_rejects_other_hosts_and_odd_urls(self):
+        for endpoint in ("https://evil.example/x", "http://fcm.googleapis.com/x", "https://fcm.googleapis.com:8443/x",
+                         "https://user:pw@fcm.googleapis.com/x", "https://fcm.googleapis.com.evil.example/x",
+                         "https://127.0.0.1/x", "https://fcm.googleapis.com", "ftp://fcm.googleapis.com/x",
+                         "https://fcm.googleapis.com/" + "a" * 900, 5, None):
+            with self.assertRaises(push.Invalid, msg=str(endpoint)):
+                push.check_subscription(self.sub(endpoint=endpoint))
+
+    def test_rejects_bad_keys(self):
+        good = self.sub()
+        for keys in ({}, {"p256dh": "AAAA", "auth": good["keys"]["auth"]},
+                     {"p256dh": good["keys"]["p256dh"], "auth": "AAAA"},
+                     {"p256dh": push.b64e(b"\x04" + b"\x01" * 64), "auth": good["keys"]["auth"]},   # not on the curve
+                     {"p256dh": "not base64 !!", "auth": good["keys"]["auth"]}):
+            with self.assertRaises(push.Invalid):
+                push.check_subscription({"endpoint": ENDPOINT, "keys": keys})
+        with self.assertRaises(push.Invalid):
+            push.check_subscription("nope")
+
+    def test_prefs(self):
+        ok = push.check_prefs({"states": ["recovered", "down"], "services": ["seerr", "jellyfin", "seerr"],
+                               "quiet": {"start": "22:00", "end": "07:00", "tz": "America/Toronto"}, "label": " My phone "},
+                              {"seerr", "jellyfin"})
+        self.assertEqual(ok["states"], ["down", "recovered"])
+        self.assertEqual(ok["services"], ["jellyfin", "seerr"])
+        self.assertEqual(ok["label"], "My phone")
+        self.assertEqual(push.check_prefs({"states": ["down"], "services": "all"})["quiet"], None)
+        bad = [{"states": [], "services": "all"}, {"states": ["nope"], "services": "all"}, {"states": "down", "services": "all"},
+               {"states": ["down"], "services": []}, {"states": ["down"], "services": ["../x"]},
+               {"states": ["down"], "services": "all", "quiet": {"start": "22:00", "end": "22:00", "tz": "UTC"}},
+               {"states": ["down"], "services": "all", "quiet": {"start": "25:00", "end": "07:00", "tz": "UTC"}},
+               {"states": ["down"], "services": "all", "quiet": {"start": "22:00", "end": "07:00", "tz": "Mars/Base"}},
+               {"states": ["down"], "services": "all", "label": "<script>"}, {"states": ["down"], "services": "all", "label": "x" * 31},
+               None]
+        for raw in bad:
+            with self.assertRaises(push.Invalid, msg=str(raw)):
+                push.check_prefs(raw, {"seerr"})
+        with self.assertRaises(push.Invalid):
+            push.check_prefs({"states": ["down"], "services": ["unknown"]}, {"seerr"})
+
+    def test_quiet_hours_overnight_and_daytime_in_the_devices_zone(self):
+        night = {"start": "22:00", "end": "07:00", "tz": "America/Toronto"}
+        for utc_hour, expect in ((3, True), (11, True), (12, False), (18, False), (2, False), (4, True)):
+            when = dt.datetime(2026, 12, 19, utc_hour, 30, tzinfo=dt.timezone.utc)
+            local = when.astimezone(push.ZoneInfo("America/Toronto")).strftime("%H:%M")
+            self.assertEqual(push.in_quiet(night, when), expect, f"{utc_hour}:30 UTC is {local} in Toronto")
+        day = {"start": "09:00", "end": "17:00", "tz": "UTC"}
+        self.assertTrue(push.in_quiet(day, dt.datetime(2026, 12, 19, 9, 0, tzinfo=dt.timezone.utc)))
+        self.assertFalse(push.in_quiet(day, dt.datetime(2026, 12, 19, 17, 0, tzinfo=dt.timezone.utc)))
+        self.assertFalse(push.in_quiet(None, NOW))
+
+
+class EventTest(unittest.TestCase):
+    def test_events(self):
+        before = {"a": "working", "b": "working", "c": "down", "d": "problems", "e": "working", "f": "down"}
+        after = {"a": "down", "b": "problems", "c": "working", "d": "working", "e": "working", "f": "problems", "g": "down"}
+        self.assertEqual(sorted(push.events_for(before, after)),
+                         [("a", "down"), ("b", "problems"), ("c", "recovered"), ("d", "recovered"), ("f", "problems")])
+
+    def test_messages_group_three_or_more(self):
+        names = {c: {"name": c.title(), "page": f"app-{c}.html"} for c in "abcdef"}
+        one = push.messages([("a", "down")], names)
+        self.assertEqual(one[0][0]["title"], "A is down")
+        self.assertEqual(one[0][0]["url"], "app-a.html")
+        self.assertEqual(one[0][1], "high")
+        many = push.messages([(c, "down") for c in "abcdef"], names)
+        self.assertEqual(len(many), 1)
+        self.assertEqual(many[0][0]["title"], "6 services are down")
+        self.assertIn("and more", many[0][0]["body"])
+        mixed = push.messages([("a", "down"), ("b", "down"), ("c", "recovered")], names)
+        self.assertEqual(len(mixed), 3)
+
+
+class Fixture(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.state = self.tmp / "state"
+        self.store = push.Store(self.state)
+        self.key = ec.generate_private_key(ec.SECP256R1())
+        self.sent = []
+        self.fail = {}
+        self.services_file = self.tmp / "services.json"
+        self.services_file.write_text(json.dumps(SERVICES))
+        self.status_file = self.tmp / "public.json"
+        old = (push.STATUS_FILE, push.SERVICES_FILE)
+        push.STATUS_FILE, push.SERVICES_FILE = self.status_file, self.services_file
+        self.addCleanup(lambda: setattr(push, "STATUS_FILE", old[0]) or setattr(push, "SERVICES_FILE", old[1]))
+        self.clock = [1000.0]
+        self.api = push.Api(self.store, self.key, "maple tree", sender=self.sender, clock=lambda: self.clock[0])
+
+    def sender(self, sub, message, key, urgency="normal"):
+        error = self.fail.get(sub["endpoint"])
+        if error:
+            raise error
+        self.sent.append((sub["endpoint"], message, urgency))
+
+    def post(self, path, doc, ip="1.2.3.4"):
+        return self.api.handle("POST", path, json.dumps(doc).encode(), ip)
+
+    def add(self, endpoint, states=("down", "recovered"), services="all", quiet=None, label="", code="maple tree"):
+        _, auth, sub = device(endpoint)
+        prefs = {"states": list(states), "services": services, "quiet": quiet, "label": label}
+        status, doc = self.post("/push/subscribe", {"code": code, "subscription": sub, "prefs": prefs})
+        self.assertEqual(status, 200, doc)
+        return {"endpoint": endpoint, "auth": sub["keys"]["auth"]}
+
+    def write_status(self, cards, when=NOW):
+        self.status_file.write_text(json.dumps({
+            "version": 1, "generated": when.isoformat().replace("+00:00", "Z"), "maintenance": False,
+            "services": [{"id": c, "state": s, "cause": ""} for c, s in cards.items()]}))
+
+    def run_notify(self, when=NOW):
+        return push.notify(now=when, sender=self.sender, key=self.key, store=self.store, state_dir=self.state)
+
+
+class ApiTest(Fixture):
+    def test_key_endpoint(self):
+        status, doc = self.api.handle("GET", "/push/key", b"", "1.1.1.1")
+        self.assertEqual(status, 200)
+        self.assertEqual(push.b64d(doc["key"]), push.point_bytes(self.key.public_key()))
+
+    def test_wrong_code_is_refused_and_locks_out_after_five(self):
+        _, _, sub = device()
+        prefs = {"states": ["down"], "services": "all"}
+        for _ in range(5):
+            self.assertEqual(self.post("/push/subscribe", {"code": "nope", "subscription": sub, "prefs": prefs})[0], 403)
+        self.assertEqual(self.post("/push/subscribe", {"code": "maple tree", "subscription": sub, "prefs": prefs})[0], 429)
+        self.assertEqual(self.post("/push/subscribe", {"code": "maple tree", "subscription": sub, "prefs": prefs}, ip="9.9.9.9")[0], 200)
+        self.clock[0] += push.BAD_CODE_WINDOW + 1
+        self.assertEqual(self.post("/push/subscribe", {"code": "maple tree", "subscription": sub, "prefs": prefs})[0], 200)
+
+    def test_code_ignores_case_and_edge_spaces(self):
+        self.add("https://fcm.googleapis.com/fcm/send/one", code="  Maple Tree ")
+
+    def test_subscribe_stores_only_what_is_needed(self):
+        self.add("https://fcm.googleapis.com/fcm/send/one", label="Hall tablet")
+        saved = json.loads((self.state / "subscriptions.json").read_text())
+        (entry,) = saved["subs"].values()
+        self.assertEqual(set(entry), {"endpoint", "p256dh", "auth", "prefs", "created", "held"})
+        self.assertEqual(entry["prefs"]["label"], "Hall tablet")
+        self.assertEqual(oct((self.state / "subscriptions.json").stat().st_mode & 0o777), oct(0o600))
+
+    def test_prefs_update_test_and_unsubscribe_need_the_devices_own_secret(self):
+        me = self.add("https://fcm.googleapis.com/fcm/send/one")
+        self.assertEqual(self.post("/push/prefs", me)[1]["prefs"]["states"], ["down", "recovered"])
+        stranger = {**me, "auth": push.b64e(b"x" * 16)}
+        for path in ("/push/prefs", "/push/test", "/push/unsubscribe"):
+            status = self.post(path, stranger)[0]
+            self.assertEqual(status, 404 if path != "/push/unsubscribe" else 200)
+        self.assertEqual(len(self.store.read()["subs"]), 1)   # the stranger's unsubscribe did nothing
+        self.assertEqual(self.post("/push/update", {**stranger, "prefs": {"states": ["down"], "services": "all"}})[0], 404)
+        status, doc = self.post("/push/update", {**me, "prefs": {"states": ["problems"], "services": ["seerr"], "quiet": None}})
+        self.assertEqual((status, doc["prefs"]["services"]), (200, ["seerr"]))
+        self.assertEqual(self.post("/push/unsubscribe", me)[0], 200)
+        self.assertEqual(self.store.read()["subs"], {})
+
+    def test_test_notification_is_sent_and_rate_limited(self):
+        me = self.add("https://fcm.googleapis.com/fcm/send/one")
+        self.assertEqual(self.post("/push/test", me)[0], 200)
+        self.assertEqual(self.sent[-1][1]["title"], "Test alert")
+        self.assertEqual(self.post("/push/test", me)[0], 429)
+        self.clock[0] += push.TEST_GAP + 1
+        self.fail[me["endpoint"]] = push.DeliveryError("503")
+        self.assertEqual(self.post("/push/test", me)[0], 502)
+        self.clock[0] += push.TEST_GAP + 1
+        self.fail[me["endpoint"]] = push.Gone("410")
+        self.assertEqual(self.post("/push/test", me)[0], 410)
+        self.assertEqual(self.store.read()["subs"], {})
+
+    def test_cap_on_subscriptions_but_existing_device_can_resubscribe(self):
+        for n in range(push.MAX_SUBSCRIPTIONS):
+            self.add(f"https://fcm.googleapis.com/fcm/send/d{n}")
+        _, _, extra = device("https://fcm.googleapis.com/fcm/send/extra")
+        prefs = {"states": ["down"], "services": "all"}
+        self.assertEqual(self.post("/push/subscribe", {"code": "maple tree", "subscription": extra, "prefs": prefs})[0], 409)
+        self.add("https://fcm.googleapis.com/fcm/send/d0")   # same device again: allowed
+        self.assertEqual(len(self.store.read()["subs"]), push.MAX_SUBSCRIPTIONS)
+
+    def test_unknown_service_and_bad_requests(self):
+        _, _, sub = device()
+        bad = {"code": "maple tree", "subscription": sub, "prefs": {"states": ["down"], "services": ["ghost"]}}
+        self.assertEqual(self.post("/push/subscribe", bad)[0], 400)
+        self.assertEqual(self.api.handle("POST", "/push/subscribe", b"not json", "1.1.1.1")[0], 400)
+        self.assertEqual(self.api.handle("POST", "/push/subscribe", b"[1]", "1.1.1.1")[0], 400)
+        self.assertEqual(self.api.handle("GET", "/push/subscribe", b"", "1.1.1.1")[0], 405)
+        self.assertEqual(self.api.handle("POST", "/push/nothing", b"{}", "1.1.1.1")[0], 404)
+
+    def test_general_rate_limit(self):
+        for _ in range(push.RATE_PER_MINUTE):
+            self.assertEqual(self.api.handle("GET", "/push/key", b"", "5.5.5.5")[0], 200)
+        self.assertEqual(self.api.handle("GET", "/push/key", b"", "5.5.5.5")[0], 429)
+        self.clock[0] += 61
+        self.assertEqual(self.api.handle("GET", "/push/key", b"", "5.5.5.5")[0], 200)
+
+
+class NotifyTest(Fixture):
+    def test_first_run_records_state_and_sends_nothing(self):
+        self.add("https://fcm.googleapis.com/fcm/send/one")
+        self.write_status({"jellyfin": "down", "seerr": "working"})
+        self.assertIn("first run", self.run_notify())
+        self.assertEqual(self.sent, [])
+
+    def test_down_and_back_up_reach_only_the_devices_that_asked(self):
+        self.add("https://fcm.googleapis.com/fcm/send/all")                                   # down + recovered, everything
+        self.add("https://fcm.googleapis.com/fcm/send/downonly", states=("down",))
+        self.add("https://fcm.googleapis.com/fcm/send/seerronly", services=["seerr"])
+        self.add("https://fcm.googleapis.com/fcm/send/problems", states=("problems",))
+        self.write_status({"jellyfin": "working", "seerr": "working"})
+        self.run_notify()
+        self.write_status({"jellyfin": "down", "seerr": "working"}, NOW + dt.timedelta(minutes=5))
+        self.run_notify(NOW + dt.timedelta(minutes=5))
+        who = sorted(e.rsplit("/", 1)[1] for e, _, _ in self.sent)
+        self.assertEqual(who, ["all", "downonly"])
+        title = self.sent[0][1]
+        self.assertEqual((title["title"], title["url"], self.sent[0][2]), ("Jellyfin is down", "app-jellyfin.html", "high"))
+        self.sent.clear()
+        self.run_notify(NOW + dt.timedelta(minutes=6))         # same state again: silence
+        self.assertEqual(self.sent, [])
+        self.write_status({"jellyfin": "working", "seerr": "working"}, NOW + dt.timedelta(minutes=10))
+        self.run_notify(NOW + dt.timedelta(minutes=10))
+        self.assertEqual([m["title"] for _, m, _ in self.sent], ["Jellyfin is back up"])
+        self.assertEqual(self.sent[0][0].rsplit("/", 1)[1], "all")
+
+    def test_having_problems_is_only_sent_to_those_who_chose_it(self):
+        self.add("https://fcm.googleapis.com/fcm/send/p", states=("problems",))
+        self.add("https://fcm.googleapis.com/fcm/send/d", states=("down",))
+        self.write_status({"seerr": "working"})
+        self.run_notify()
+        self.write_status({"seerr": "problems"}, NOW + dt.timedelta(minutes=5))
+        self.run_notify(NOW + dt.timedelta(minutes=5))
+        self.assertEqual([e.rsplit("/", 1)[1] for e, _, _ in self.sent], ["p"])
+        self.assertEqual(self.sent[0][1]["title"], "Seerr is having problems")
+
+    def test_unknown_and_maintenance_never_trigger_or_clear_alerts(self):
+        self.add("https://fcm.googleapis.com/fcm/send/one")
+        self.write_status({"seerr": "down"})
+        self.run_notify()
+        for state in ("unknown", "maintenance"):
+            self.write_status({"seerr": state}, NOW + dt.timedelta(minutes=5))
+            self.run_notify(NOW + dt.timedelta(minutes=5))
+        self.write_status({"seerr": "working"}, NOW + dt.timedelta(minutes=10))
+        self.run_notify(NOW + dt.timedelta(minutes=10))
+        self.assertEqual([m["title"] for _, m, _ in self.sent], ["Seerr is back up"])   # still known as down through the gap
+
+    def test_stale_or_missing_status_does_nothing(self):
+        self.add("https://fcm.googleapis.com/fcm/send/one")
+        self.assertIn("nothing to do", self.run_notify())
+        self.write_status({"seerr": "working"}, NOW - dt.timedelta(minutes=30))
+        self.assertIn("nothing to do", self.run_notify())
+        self.assertFalse((self.state / "state.json").exists())
+
+    def test_several_failures_at_once_become_one_notification(self):
+        self.add("https://fcm.googleapis.com/fcm/send/one")
+        up = {c: "working" for c in ("jellyfin", "navidrome", "seerr", "immich")}
+        self.write_status(up)
+        self.run_notify()
+        self.write_status({**up, "jellyfin": "down", "navidrome": "down", "seerr": "down"}, NOW + dt.timedelta(minutes=5))
+        self.run_notify(NOW + dt.timedelta(minutes=5))
+        self.assertEqual([m["title"] for _, m, _ in self.sent], ["3 services are down"])
+        self.assertEqual(self.sent[0][1]["body"], "Jellyfin, Navidrome, Seerr")
+
+    def test_quiet_hours_hold_alerts_then_summarise_what_is_still_wrong(self):
+        night = {"start": "22:00", "end": "07:00", "tz": "America/Toronto"}
+        self.add("https://fcm.googleapis.com/fcm/send/q", quiet=night)
+        self.add("https://fcm.googleapis.com/fcm/send/awake")
+        t0 = dt.datetime(2026, 12, 20, 4, 0, tzinfo=dt.timezone.utc)     # 23:00 Toronto, quiet
+        self.write_status({"jellyfin": "working", "seerr": "working"}, t0)
+        self.run_notify(t0)
+        t1 = t0 + dt.timedelta(minutes=5)
+        self.write_status({"jellyfin": "down", "seerr": "working"}, t1)
+        self.run_notify(t1)
+        self.assertEqual([e.rsplit("/", 1)[1] for e, _, _ in self.sent], ["awake"])
+        self.assertTrue(list(self.store.read()["subs"].values())[0]["held"] or any(s["held"] for s in self.store.read()["subs"].values()))
+        self.sent.clear()
+        t2 = dt.datetime(2026, 12, 20, 12, 5, tzinfo=dt.timezone.utc)    # 07:05 Toronto, quiet is over
+        self.write_status({"jellyfin": "down", "seerr": "working"}, t2)
+        self.run_notify(t2)
+        self.assertEqual([(e.rsplit("/", 1)[1], m["title"], m["body"]) for e, m, _ in self.sent],
+                         [("q", "Still not working", "Jellyfin")])
+        self.assertFalse(any(s["held"] for s in self.store.read()["subs"].values()))
+        self.sent.clear()
+        self.run_notify(t2 + dt.timedelta(minutes=1))
+        self.assertEqual(self.sent, [])
+
+    def test_quiet_hours_that_fixed_themselves_send_nothing_afterwards(self):
+        night = {"start": "22:00", "end": "07:00", "tz": "America/Toronto"}
+        self.add("https://fcm.googleapis.com/fcm/send/q", quiet=night)
+        t0 = dt.datetime(2026, 12, 20, 4, 0, tzinfo=dt.timezone.utc)
+        self.write_status({"jellyfin": "working"}, t0)
+        self.run_notify(t0)
+        for minutes, state in ((5, "down"), (10, "working")):
+            self.write_status({"jellyfin": state}, t0 + dt.timedelta(minutes=minutes))
+            self.run_notify(t0 + dt.timedelta(minutes=minutes))
+        t2 = dt.datetime(2026, 12, 20, 12, 5, tzinfo=dt.timezone.utc)
+        self.write_status({"jellyfin": "working"}, t2)
+        self.run_notify(t2)
+        self.assertEqual(self.sent, [])
+        self.assertFalse(any(s["held"] for s in self.store.read()["subs"].values()))
+
+    def test_expired_subscriptions_are_removed_and_other_failures_kept(self):
+        self.add("https://fcm.googleapis.com/fcm/send/dead")
+        self.add("https://fcm.googleapis.com/fcm/send/flaky")
+        self.add("https://fcm.googleapis.com/fcm/send/fine")
+        self.write_status({"seerr": "working"})
+        self.run_notify()
+        self.fail["https://fcm.googleapis.com/fcm/send/dead"] = push.Gone("410")
+        self.fail["https://fcm.googleapis.com/fcm/send/flaky"] = push.DeliveryError("500")
+        self.write_status({"seerr": "down"}, NOW + dt.timedelta(minutes=5))
+        self.run_notify(NOW + dt.timedelta(minutes=5))
+        left = sorted(s["endpoint"].rsplit("/", 1)[1] for s in self.store.read()["subs"].values())
+        self.assertEqual(left, ["fine", "flaky"])
+
+
+class ServerTest(Fixture):
+    def test_real_socket_round_trip(self):
+        sock = Path(tempfile.mkdtemp()) / "p.sock"
+        self.addCleanup(shutil.rmtree, sock.parent)
+        server = push.Server(str(sock), push.make_handler(self.api))
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+
+        class Conn(http.client.HTTPConnection):
+            def connect(self):
+                self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                self.sock.connect(str(sock))
+
+        def call(method, path, body=None, headers=None):
+            conn = Conn("localhost")
+            conn.request(method, path, body=body, headers=headers or {})
+            answer = conn.getresponse()
+            return answer.status, answer.read(), dict(answer.getheaders())
+
+        status, raw, headers = call("GET", "/push/key", headers={"X-Forwarded-For": "8.8.8.8"})
+        self.assertEqual(status, 200)
+        self.assertEqual(headers["Cache-Control"], "no-store")
+        self.assertIn("key", json.loads(raw))
+        big = b"{" + b" " * (push.MAX_BODY + 10) + b"}"
+        self.assertEqual(call("POST", "/push/test", big, {"Content-Length": str(len(big))})[0], 413)
+        _, _, sub = device()
+        body = json.dumps({"code": "maple tree", "subscription": sub, "prefs": {"states": ["down"], "services": "all"}}).encode()
+        status, raw, _ = call("POST", "/push/subscribe", body, {"Content-Length": str(len(body)), "X-Forwarded-For": "8.8.8.8"})
+        self.assertEqual((status, json.loads(raw)["ok"]), (200, True))
+        self.assertEqual(len(self.store.read()["subs"]), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

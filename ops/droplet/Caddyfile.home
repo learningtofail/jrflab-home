@@ -19,6 +19,11 @@ home.jrflab.dev {
 		header @data Cache-Control "no-store"
 		file_server
 	}
+	# Opt-in alerts API (home-push, unix socket inside the read-only /srv/home mount). Added by install-push.sh.
+	handle /push/* {
+		header Cache-Control "no-store"
+		reverse_proxy unix//srv/home/run/push.sock
+	}
 	# The page: whichever release the dvara-build timer last linked as "current".
 	handle {
 		root * /srv/home/site/current

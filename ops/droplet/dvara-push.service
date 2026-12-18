@@ -1,0 +1,23 @@
+[Unit]
+Description=Family page alerts API (opt-in web push)
+After=network-online.target
+
+[Service]
+Type=simple
+User=dvara-push
+Group=dvara-push
+ExecStart=/usr/local/bin/home-push serve
+Restart=on-failure
+RestartSec=5
+# The droplet has 1 GiB shared with Kuma and Caddy.
+MemoryMax=96M
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/srv/home/run /var/lib/dvara-push
+ReadOnlyPaths=/etc/dvara-push /srv/home/status /srv/home/site
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6

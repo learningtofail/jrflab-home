@@ -1,0 +1,20 @@
+[Unit]
+Description=Send family page alerts when a service changes state
+
+[Service]
+Type=oneshot
+User=dvara-push
+Group=dvara-push
+ExecStart=/usr/local/bin/home-push notify
+TimeoutStartSec=90
+MemoryMax=96M
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/dvara-push
+ReadOnlyPaths=/etc/dvara-push /srv/home/status /srv/home/site
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_INET AF_INET6

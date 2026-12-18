@@ -1,0 +1,672 @@
+#!/usr/bin/env python3
+"""home-push: opt-in web push alerts for the family page (installed as /usr/local/bin/home-push).
+
+    home-push serve        the small API behind /push/* (runs as a service, listens on a unix socket)
+    home-push notify       compare the latest public.json with the last one seen and send alerts (run every minute)
+    home-push genkey       create the VAPID key pair if it does not exist
+    home-push list         show subscriptions (admin; endpoints are never printed)
+    home-push remove ID    delete one subscription (ID from `list`)
+
+Nothing is sent to anyone who has not turned alerts on from the Alerts page on their own device. Each device picks
+which statuses alert it (down, having problems, back up), which services, and optional quiet hours.
+
+Needs only python3 and python3-cryptography (apt). Web push (RFC 8030, message encryption RFC 8291, VAPID RFC 8292)
+is implemented here, so there is no pip package on the host.
+
+Secrets and data:
+  /etc/dvara-push/vapid-private.pem  the push signing key (never leaves the droplet)
+  /etc/dvara-push/code               the code the admin gives people so they can turn alerts on
+  /var/lib/dvara-push/               subscriptions.json (push addresses: treat as secret), state.json
+"""
+import base64
+import contextlib
+import datetime as dt
+import fcntl
+import hashlib
+import hmac
+import json
+import os
+import re
+import socketserver
+import sys
+import tempfile
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from http.server import BaseHTTPRequestHandler
+from pathlib import Path
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec, utils
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+
+VERSION = "2026-12-18_1700"
+CONF = Path(os.environ.get("HOME_PUSH_CONF", "/etc/dvara-push"))
+STATE = Path(os.environ.get("HOME_PUSH_STATE", "/var/lib/dvara-push"))
+STATUS_FILE = Path(os.environ.get("HOME_PUSH_STATUS", "/srv/home/status/public.json"))
+SERVICES_FILE = Path(os.environ.get("HOME_PUSH_SERVICES", "/srv/home/site/current/services.json"))
+SOCKET = Path(os.environ.get("HOME_PUSH_SOCKET", "/srv/home/run/push.sock"))
+SUBJECT = os.environ.get("HOME_PUSH_SUBJECT", "https://home.jrflab.dev")
+
+MAX_BODY = 8 * 1024
+MAX_SUBSCRIPTIONS = 40
+MAX_ENDPOINT = 800
+STALE = dt.timedelta(minutes=15)
+FUTURE_SLACK = dt.timedelta(minutes=5)
+STATE_CHOICES = ("down", "problems", "recovered")
+ID = re.compile(r"[a-z0-9-]{1,40}")
+LABEL = re.compile(r"[\w .,'()-]{0,30}")
+CLOCK = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
+PUSH_EXACT = {"fcm.googleapis.com", "web.push.apple.com"}
+PUSH_SUFFIX = (".push.services.mozilla.com", ".push.apple.com", ".notify.windows.com")
+GROUP_FROM = 3          # this many alerts of one kind in one run become a single notification
+TEST_GAP = 20           # seconds between test notifications for one device
+RATE_PER_MINUTE = 60
+BAD_CODE_LIMIT = 5      # wrong codes per address in BAD_CODE_WINDOW seconds
+BAD_CODE_WINDOW = 600
+
+
+class Invalid(ValueError):
+    """A request the person can fix; the message is shown to them."""
+
+
+class Gone(Exception):
+    """The push service says this subscription no longer exists."""
+
+
+class DeliveryError(Exception):
+    pass
+
+
+# ---------------------------------------------------------------- encoding
+
+def b64e(raw):
+    return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
+
+
+def b64d(text):
+    if not isinstance(text, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", text):
+        raise ValueError("not base64url")
+    return base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
+
+
+def point_bytes(public_key):
+    return public_key.public_bytes(serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)
+
+
+# ---------------------------------------------------------------- web push crypto
+
+def encrypt(payload, p256dh, auth, salt=None, as_private=None):
+    """RFC 8291 aes128gcm body for one message. `p256dh` is the browser's 65-byte key, `auth` its 16-byte secret."""
+    ua_public = ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), p256dh)
+    as_private = as_private or ec.generate_private_key(ec.SECP256R1())
+    as_public = point_bytes(as_private.public_key())
+    salt = salt or os.urandom(16)
+    shared = as_private.exchange(ec.ECDH(), ua_public)
+    key_info = b"WebPush: info\x00" + p256dh + as_public
+    ikm = HKDF(algorithm=hashes.SHA256(), length=32, salt=auth, info=key_info).derive(shared)
+    cek = HKDF(algorithm=hashes.SHA256(), length=16, salt=salt, info=b"Content-Encoding: aes128gcm\x00").derive(ikm)
+    nonce = HKDF(algorithm=hashes.SHA256(), length=12, salt=salt, info=b"Content-Encoding: nonce\x00").derive(ikm)
+    sealed = AESGCM(cek).encrypt(nonce, payload + b"\x02", None)   # 0x02 marks the last (only) record
+    return salt + (4096).to_bytes(4, "big") + bytes([len(as_public)]) + as_public + sealed
+
+
+def vapid_authorization(key, endpoint, now=None):
+    """RFC 8292 `Authorization` header value: a short-lived ES256 token for the push service that owns `endpoint`."""
+    parts = urllib.parse.urlsplit(endpoint)
+    claims = {"aud": f"{parts.scheme}://{parts.netloc}", "exp": int((now or time.time()) + 12 * 3600), "sub": SUBJECT}
+    head = b64e(json.dumps({"typ": "JWT", "alg": "ES256"}, separators=(",", ":")).encode())
+    body = b64e(json.dumps(claims, separators=(",", ":")).encode())
+    r, s = utils.decode_dss_signature(key.sign(f"{head}.{body}".encode(), ec.ECDSA(hashes.SHA256())))
+    token = f"{head}.{body}.{b64e(r.to_bytes(32, 'big') + s.to_bytes(32, 'big'))}"
+    return f"vapid t={token}, k={b64e(point_bytes(key.public_key()))}"
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+_OPENER = urllib.request.build_opener(_NoRedirect)
+
+
+def deliver(sub, message, key, urgency="normal", opener=None):
+    """Send one notification. Raises Gone when the subscription is dead, DeliveryError for anything else."""
+    body = encrypt(json.dumps(message, separators=(",", ":")).encode(), b64d(sub["p256dh"]), b64d(sub["auth"]))
+    request = urllib.request.Request(sub["endpoint"], data=body, method="POST", headers={
+        "Authorization": vapid_authorization(key, sub["endpoint"]),
+        "Content-Encoding": "aes128gcm",
+        "Content-Type": "application/octet-stream",
+        "TTL": "3600",
+        "Urgency": urgency,
+    })
+    try:
+        (opener or _OPENER).open(request, timeout=10).close()
+    except urllib.error.HTTPError as error:
+        if error.code in (404, 410):
+            raise Gone(str(error.code))
+        raise DeliveryError(f"push service answered {error.code}")
+    except (urllib.error.URLError, OSError) as error:
+        raise DeliveryError(f"could not reach the push service: {error}")
+
+
+def load_key(conf=None):
+    return serialization.load_pem_private_key((conf or CONF).joinpath("vapid-private.pem").read_bytes(), password=None)
+
+
+def genkey(conf=None):
+    conf = conf or CONF
+    path = conf / "vapid-private.pem"
+    if path.exists():
+        return False
+    conf.mkdir(parents=True, exist_ok=True)
+    key = ec.generate_private_key(ec.SECP256R1())
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o640)
+    with os.fdopen(fd, "wb") as handle:
+        handle.write(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                       serialization.NoEncryption()))
+    return True
+
+
+# ---------------------------------------------------------------- validation
+
+def check_subscription(raw):
+    """Return {endpoint, p256dh, auth} for a browser PushSubscription, or raise Invalid."""
+    if not isinstance(raw, dict) or not isinstance(raw.get("keys"), dict):
+        raise Invalid("This device did not give a valid alert address.")
+    endpoint, keys = raw.get("endpoint"), raw["keys"]
+    if not isinstance(endpoint, str) or len(endpoint) > MAX_ENDPOINT:
+        raise Invalid("This device did not give a valid alert address.")
+    parts = urllib.parse.urlsplit(endpoint)
+    host = (parts.hostname or "").lower()
+    try:
+        port = parts.port
+    except ValueError:
+        port = -1
+    known = host in PUSH_EXACT or host.endswith(PUSH_SUFFIX)
+    if parts.scheme != "https" or not known or port not in (None, 443) or parts.username or parts.password or not parts.path:
+        raise Invalid("This device's alert service is not supported.")
+    try:
+        p256dh, auth = b64d(keys.get("p256dh")), b64d(keys.get("auth"))
+        if len(p256dh) != 65 or len(auth) != 16:
+            raise ValueError("length")
+        ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), p256dh)
+    except (ValueError, TypeError):
+        raise Invalid("This device did not give a valid alert address.")
+    return {"endpoint": endpoint, "p256dh": keys["p256dh"], "auth": keys["auth"]}
+
+
+def check_prefs(raw, known_ids=None):
+    """Clean a preferences object from the page. Raises Invalid with a message the person can act on."""
+    if not isinstance(raw, dict):
+        raise Invalid("Choose what to be told about.")
+    states = raw.get("states")
+    if not isinstance(states, list) or not states or any(s not in STATE_CHOICES for s in states):
+        raise Invalid("Choose at least one thing to be told about.")
+    services = raw.get("services")
+    if services != "all":
+        if (not isinstance(services, list) or not services or len(services) > 40
+                or any(not isinstance(s, str) or not ID.fullmatch(s) for s in services)):
+            raise Invalid("Choose at least one service, or choose all.")
+        if known_ids is not None and any(s not in known_ids for s in services):
+            raise Invalid("One of those services is not on the page.")
+        services = sorted(set(services))
+    quiet = raw.get("quiet")
+    if quiet is not None:
+        if not isinstance(quiet, dict):
+            raise Invalid("Quiet hours need a start, an end and a time zone.")
+        start, end, tz = quiet.get("start"), quiet.get("end"), quiet.get("tz")
+        if not (isinstance(start, str) and CLOCK.fullmatch(start) and isinstance(end, str) and CLOCK.fullmatch(end)):
+            raise Invalid("Quiet hours need a start and an end time.")
+        if start == end:
+            raise Invalid("Quiet hours must start and end at different times.")
+        try:
+            ZoneInfo(tz)
+        except (ZoneInfoNotFoundError, ValueError, TypeError):
+            raise Invalid("This device's time zone is not recognised.")
+        quiet = {"start": start, "end": end, "tz": tz}
+    label = raw.get("label", "")
+    if not isinstance(label, str) or not LABEL.fullmatch(label.strip()):
+        raise Invalid("The device name can use letters, numbers and simple punctuation, up to 30 characters.")
+    return {"states": [s for s in STATE_CHOICES if s in states], "services": services, "quiet": quiet,
+            "label": label.strip()}
+
+
+def in_quiet(quiet, now_utc):
+    if not quiet:
+        return False
+    local = now_utc.astimezone(ZoneInfo(quiet["tz"]))
+    minutes = local.hour * 60 + local.minute
+    start = int(quiet["start"][:2]) * 60 + int(quiet["start"][3:])
+    end = int(quiet["end"][:2]) * 60 + int(quiet["end"][3:])
+    return start <= minutes < end if start < end else minutes >= start or minutes < end
+
+
+# ---------------------------------------------------------------- storage
+
+def sub_id(endpoint):
+    return hashlib.sha256(endpoint.encode()).hexdigest()[:16]
+
+
+def write_json(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(data, handle, indent=1, sort_keys=True)
+            handle.write("\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+
+
+class Store:
+    """subscriptions.json behind a file lock, so the API and the notifier never overwrite each other."""
+
+    def __init__(self, folder):
+        self.folder = Path(folder)
+        self.path = self.folder / "subscriptions.json"
+
+    def read(self):
+        try:
+            data = json.loads(self.path.read_text(encoding="utf-8"))
+            if isinstance(data.get("subs"), dict):
+                return data
+        except (OSError, ValueError):
+            pass
+        return {"version": 1, "subs": {}}
+
+    @contextlib.contextmanager
+    def transaction(self):
+        self.folder.mkdir(parents=True, exist_ok=True)
+        with open(self.folder / ".lock", "a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            data = self.read()
+            yield data
+            write_json(self.path, data)
+
+
+def load_services(path=None):
+    """{id: {name, page}} for the cards on the page, from the site build."""
+    try:
+        listed = json.loads((path or SERVICES_FILE).read_text(encoding="utf-8"))["services"]
+        return {s["id"]: {"name": s["name"], "page": s["page"]} for s in listed}
+    except (OSError, ValueError, KeyError, TypeError):
+        return {}
+
+
+# ---------------------------------------------------------------- the API
+
+class Api:
+    def __init__(self, store, key, code, sender=deliver, services=load_services, clock=time.time):
+        self.store, self.key, self.code = store, key, code
+        self.sender, self.services, self.clock = sender, services, clock
+        self.lock = threading.Lock()
+        self.hits, self.misses, self.tests = {}, {}, {}
+
+    # -- rate limits (in memory; a restart resets them, which is fine for a family site)
+    def _busy(self, ip):
+        now = self.clock()
+        with self.lock:
+            recent = [t for t in self.hits.get(ip, []) if now - t < 60]
+            recent.append(now)
+            self.hits[ip] = recent
+            return len(recent) > RATE_PER_MINUTE
+
+    def _locked_out(self, ip):
+        now = self.clock()
+        with self.lock:
+            recent = [t for t in self.misses.get(ip, []) if now - t < BAD_CODE_WINDOW]
+            self.misses[ip] = recent
+            return len(recent) >= BAD_CODE_LIMIT
+
+    def _miss(self, ip):
+        with self.lock:
+            self.misses.setdefault(ip, []).append(self.clock())
+
+    def _code_ok(self, given):
+        if not isinstance(given, str) or not self.code:
+            return False
+        a, b = hashlib.sha256(given.strip().lower().encode()).digest(), hashlib.sha256(self.code.encode()).digest()
+        return hmac.compare_digest(a, b)
+
+    # -- routes
+    def handle(self, method, path, body, ip):
+        if self._busy(ip):
+            return 429, {"error": "Too many requests. Wait a minute and try again."}
+        if method == "GET" and path == "/push/key":
+            return 200, {"key": b64e(point_bytes(self.key.public_key()))}
+        routes = {"/push/subscribe": self.subscribe, "/push/prefs": self.prefs, "/push/update": self.update,
+                  "/push/test": self.test, "/push/unsubscribe": self.unsubscribe}
+        if path not in routes:
+            return 404, {"error": "Not found."}
+        if method != "POST":
+            return 405, {"error": "Use POST."}
+        try:
+            doc = json.loads(body)
+            if not isinstance(doc, dict):
+                raise ValueError("not an object")
+        except (ValueError, UnicodeDecodeError):
+            return 400, {"error": "That request was not understood."}
+        try:
+            return routes[path](doc, ip)
+        except Invalid as error:
+            return 400, {"error": str(error)}
+
+    def _known(self):
+        ids = set(self.services())
+        return ids or None
+
+    def _find(self, data, doc):
+        endpoint, auth = doc.get("endpoint"), doc.get("auth")
+        if not isinstance(endpoint, str) or not isinstance(auth, str):
+            return None, None
+        sid = sub_id(endpoint)
+        found = data["subs"].get(sid)
+        if not found or not hmac.compare_digest(found["auth"], auth):
+            return None, None
+        return sid, found
+
+    def subscribe(self, doc, ip):
+        if self._locked_out(ip):
+            return 429, {"error": "Too many wrong codes. Wait ten minutes and try again."}
+        if not self._code_ok(doc.get("code")):
+            self._miss(ip)
+            return 403, {"error": "That code is not right. Ask the admin for the alert code."}
+        sub = check_subscription(doc.get("subscription"))
+        prefs = check_prefs(doc.get("prefs"), self._known())
+        sid = sub_id(sub["endpoint"])
+        with self.store.transaction() as data:
+            if sid not in data["subs"] and len(data["subs"]) >= MAX_SUBSCRIPTIONS:
+                return 409, {"error": "Alerts are full. Ask the admin."}
+            created = data["subs"].get(sid, {}).get("created") or dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+            data["subs"][sid] = {**sub, "prefs": prefs, "created": created, "held": False}
+        return 200, {"ok": True, "prefs": prefs}
+
+    def prefs(self, doc, ip):
+        sid, found = self._find(self.store.read(), doc)
+        if not found:
+            return 404, {"error": "Alerts are not turned on for this device."}
+        return 200, {"ok": True, "prefs": found["prefs"]}
+
+    def update(self, doc, ip):
+        prefs = check_prefs(doc.get("prefs"), self._known())
+        with self.store.transaction() as data:
+            sid, found = self._find(data, doc)
+            if not found:
+                return 404, {"error": "Alerts are not turned on for this device."}
+            found["prefs"], found["held"] = prefs, False
+        return 200, {"ok": True, "prefs": prefs}
+
+    def test(self, doc, ip):
+        sid, found = self._find(self.store.read(), doc)
+        if not found:
+            return 404, {"error": "Alerts are not turned on for this device."}
+        now = self.clock()
+        with self.lock:
+            if now - self.tests.get(sid, 0) < TEST_GAP:
+                return 429, {"error": "Wait a few seconds before sending another test."}
+            self.tests[sid] = now
+        try:
+            self.sender(found, {"title": "Test alert", "body": "Alerts are working on this device.",
+                                "tag": "test", "url": "./alerts.html"}, self.key)
+        except Gone:
+            with self.store.transaction() as data:
+                data["subs"].pop(sid, None)
+            return 410, {"error": "This device's alert address has expired. Turn alerts on again."}
+        except DeliveryError as error:
+            return 502, {"error": f"The test could not be delivered ({error})."}
+        return 200, {"ok": True}
+
+    def unsubscribe(self, doc, ip):
+        with self.store.transaction() as data:
+            sid, found = self._find(data, doc)
+            if found:
+                del data["subs"][sid]
+        return 200, {"ok": True}
+
+
+# ---------------------------------------------------------------- the notifier
+
+def read_status(now):
+    """The current {id: state} from public.json, or None when the file is missing, unreadable or stale."""
+    try:
+        doc = json.loads(STATUS_FILE.read_text(encoding="utf-8"))
+        when = dt.datetime.fromisoformat(doc["generated"].replace("Z", "+00:00"))
+        cards = {c["id"]: c["state"] for c in doc["services"]}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+    if when > now + FUTURE_SLACK or now - when > STALE:
+        return None
+    return cards
+
+
+def events_for(previous, current):
+    """[(id, kind)] for cards whose state changed in a way worth telling someone about."""
+    found = []
+    for cid, state in current.items():
+        before = previous.get(cid)
+        if before is None or before == state:
+            continue
+        if state == "down":
+            found.append((cid, "down"))
+        elif state == "problems":
+            found.append((cid, "problems"))
+        elif state == "working" and before in ("down", "problems"):
+            found.append((cid, "recovered"))
+    return found
+
+
+def wanted(prefs, cid, kind):
+    return kind in prefs["states"] and (prefs["services"] == "all" or cid in prefs["services"])
+
+
+def messages(events, names):
+    """Notifications for one device: single alerts, or one summary when GROUP_FROM or more of a kind arrive together."""
+    words = {"down": ("{} is down", "{} services are down", "Tap to see the page."),
+             "problems": ("{} is having problems", "{} services are having problems", "Try it anyway. Tap for details."),
+             "recovered": ("{} is back up", "{} services are back up", "It is working again.")}
+    out = []
+    for kind in STATE_CHOICES:
+        ids = [cid for cid, k in events if k == kind]
+        single, many, body = words[kind]
+        label = lambda cid: names.get(cid, {}).get("name", cid)
+        urgency = "high" if kind == "down" else "normal"
+        if len(ids) >= GROUP_FROM:
+            shown = ", ".join(label(c) for c in ids[:5]) + (" and more" if len(ids) > 5 else "")
+            out.append(({"title": many.format(len(ids)), "body": shown, "tag": f"group-{kind}", "url": "./"}, urgency))
+        else:
+            for cid in ids:
+                page = names.get(cid, {}).get("page") or "./"
+                out.append(({"title": single.format(label(cid)), "body": body, "tag": cid, "url": page}, urgency))
+    return out
+
+
+def summary(prefs, current, names):
+    """What is still wrong, for a device coming out of quiet hours; None when nothing is."""
+    kinds = {"down": "down", "problems": "problems"}
+    bad = [cid for cid, state in sorted(current.items())
+           if state in kinds and wanted(prefs, cid, kinds[state])]
+    if not bad:
+        return None
+    shown = ", ".join(names.get(c, {}).get("name", c) for c in bad[:5]) + (" and more" if len(bad) > 5 else "")
+    return {"title": "Still not working", "body": shown, "tag": "summary", "url": "./"}
+
+
+def notify(now=None, sender=deliver, key=None, store=None, state_dir=None):
+    """One notifier run. Returns a short report for the journal."""
+    now = now or dt.datetime.now(dt.timezone.utc)
+    store, state_dir = store or Store(STATE), Path(state_dir or STATE)
+    current = read_status(now)
+    if current is None:
+        return "status file missing or stale; nothing to do"
+    names = load_services()
+    state_file = state_dir / "state.json"
+    try:
+        previous = json.loads(state_file.read_text(encoding="utf-8")).get("cards", {})
+        first_run = False
+    except (OSError, ValueError):
+        previous, first_run = {}, True
+    seen = dict(previous)
+    for cid, state in current.items():
+        if state in ("working", "problems", "down"):   # maintenance and unknown never change what we believe
+            seen[cid] = state
+    changes = [] if first_run else events_for(previous, {c: s for c, s in current.items() if s in ("working", "problems", "down")})
+    write_json(state_file, {"cards": seen, "updated": now.isoformat(timespec="seconds")})
+
+    subs = store.read()["subs"]
+    sent, gone, held_set, held_clear = 0, [], [], []
+    for sid, sub in subs.items():
+        prefs = sub["prefs"]
+        mine = [(c, k) for c, k in changes if wanted(prefs, c, k)]
+        quiet = in_quiet(prefs.get("quiet"), now)
+        queue = []
+        if quiet:
+            if mine and not sub.get("held"):
+                held_set.append(sid)
+            continue
+        if sub.get("held"):
+            note = summary(prefs, seen, names)
+            held_clear.append(sid)
+            if note:
+                queue.append((note, "normal"))
+        queue += messages(mine, names)
+        for message, urgency in queue:
+            try:
+                sender(sub, message, key, urgency=urgency)
+                sent += 1
+            except Gone:
+                gone.append(sid)
+                break
+            except DeliveryError as error:
+                print(f"delivery to {sid} failed: {error}")
+    if gone or held_set or held_clear:
+        with store.transaction() as data:
+            for sid in gone:
+                data["subs"].pop(sid, None)
+            for sid in held_set:
+                if sid in data["subs"]:
+                    data["subs"][sid]["held"] = True
+            for sid in held_clear:
+                if sid in data["subs"]:
+                    data["subs"][sid]["held"] = False
+    return (f"{'first run, state recorded' if first_run else f'{len(changes)} change(s)'}; "
+            f"{sent} notification(s) sent, {len(gone)} expired, {len(held_set)} held for quiet hours")
+
+
+# ---------------------------------------------------------------- server and commands
+
+class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
+    daemon_threads = True
+
+
+def make_handler(api):
+    class Handler(BaseHTTPRequestHandler):
+        timeout = 10
+        server_version = "home-push"
+        sys_version = ""
+
+        def log_message(self, *args):   # no addresses or bodies in the journal
+            pass
+
+        def _ip(self):
+            return self.headers.get("X-Forwarded-For", "local").split(",")[-1].strip() or "local"
+
+        def _answer(self, status, doc):
+            raw = json.dumps(doc).encode()
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def _run(self, method):
+            body = b""
+            if method == "POST":
+                try:
+                    size = int(self.headers.get("Content-Length", ""))
+                except ValueError:
+                    return self._answer(411, {"error": "Content-Length is required."})
+                if size < 0 or size > MAX_BODY:
+                    return self._answer(413, {"error": "That request is too large."})
+                body = self.rfile.read(size)
+            path = urllib.parse.urlsplit(self.path).path
+            self._answer(*api.handle(method, path, body, self._ip()))
+
+        def do_GET(self):
+            self._run("GET")
+
+        def do_POST(self):
+            self._run("POST")
+
+    return Handler
+
+
+def read_code(conf=None):
+    try:
+        return (conf or CONF).joinpath("code").read_text(encoding="utf-8").strip().lower()
+    except OSError:
+        return ""
+
+
+def serve():
+    code = read_code()
+    if not code:
+        print("no /etc/dvara-push/code; refusing to start", file=sys.stderr)
+        return 1
+    api = Api(Store(STATE), load_key(), code)
+    SOCKET.parent.mkdir(parents=True, exist_ok=True)
+    SOCKET.unlink(missing_ok=True)
+    with Server(str(SOCKET), make_handler(api)) as server:
+        os.chmod(SOCKET, 0o666)   # reachable only through the folder; Caddy connects as root inside its container
+        print(f"home-push {VERSION} listening on {SOCKET}", flush=True)
+        server.serve_forever()
+    return 0
+
+
+def describe(sub):
+    prefs = sub["prefs"]
+    quiet = prefs.get("quiet")
+    services = "all" if prefs["services"] == "all" else ",".join(prefs["services"])
+    hours = f"quiet {quiet['start']}-{quiet['end']} {quiet['tz']}" if quiet else "no quiet hours"
+    return f"{prefs.get('label') or '(no name)'} | {','.join(prefs['states'])} | {services} | {hours}"
+
+
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    command = argv[0] if argv else ""
+    if command == "--version":
+        print(f"home-push {VERSION}")
+    elif command == "serve":
+        return serve()
+    elif command == "notify":
+        print(notify(key=load_key()))
+    elif command == "genkey":
+        print("created" if genkey() else "already exists")
+    elif command == "list":
+        subs = Store(STATE).read()["subs"]
+        for sid, sub in sorted(subs.items(), key=lambda kv: kv[1].get("created", "")):
+            print(f"{sid}  {sub.get('created', '')[:10]}  {describe(sub)}")
+        print(f"{len(subs)} subscription(s)")
+    elif command == "remove" and len(argv) == 2:
+        with Store(STATE).transaction() as data:
+            removed = data["subs"].pop(argv[1], None)
+        print("removed" if removed else "no such id")
+        return 0 if removed else 1
+    else:
+        print(__doc__, file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -274,6 +274,33 @@ class BuildTest(unittest.TestCase):
         self.edit("catalogue.yaml", lambda d: d["services"][0].update(description="A different line."))
         self.assertNotEqual(first, build_id())
 
+    def test_alerts_page_is_opt_in_and_lists_services(self):
+        self.assertEqual(self.run_build(show_all=True), [])
+        out = self.tmp / "dist" / "home"
+        page = (out / "alerts.html").read_text()
+        self.assertIn('js/alerts.js', page)
+        self.assertIn('id="alerts-form" hidden', page)
+        for state in ("down", "problems", "recovered"):
+            self.assertIn(f'name="state" value="{state}"', page)
+        self.assertIn('name="quiet"', page)
+        self.assertNotIn('name="problems" value="problems" checked', page)
+        self.assertRegex(page, r'value="problems">')   # Having problems is not ticked by default
+        self.assertIn('href="alerts.html"', (out / "index.html").read_text())
+        listed = json.loads((out / "services.json").read_text())["services"]
+        self.assertIn("jellyfin", [s["id"] for s in listed])
+        for s in listed:
+            self.assertEqual(set(s), {"id", "name", "page"})
+            self.assertTrue((out / s["page"]).exists())
+            self.assertIn(f'name="service" value="{s["id"]}"', page)
+
+    def test_service_worker_handles_push_and_skips_the_alerts_api(self):
+        self.assertEqual(self.run_build(show_all=True), [])
+        worker = (self.tmp / "dist" / "home" / "sw.js").read_text()
+        self.assertIn('addEventListener("push"', worker)
+        self.assertIn('addEventListener("notificationclick"', worker)
+        self.assertIn("showNotification", worker)
+        self.assertIn('"push/"', worker)
+
 
 if __name__ == "__main__":
     unittest.main()

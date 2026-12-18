@@ -1,5 +1,5 @@
 // Offline shell for the family page.
-// Live status and feed files (status/...) are never cached: a stale "Up" would be worse than "Can't check".
+// Live status and feed files (status/...) and the alerts API (push/...) are never cached: a stale "Up" would be worse than "Can't check".
 // The build replaces the two placeholders below. BUILD changes whenever any shipped file changes,
 // so each release gets its own cache and the old one is deleted on activation.
 const BUILD = "__BUILD__";
@@ -28,8 +28,9 @@ self.addEventListener("fetch", (event) => {
   if (request.method !== "GET") return;
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
-  const live = new URL("status/", self.registration.scope).pathname;
-  if (url.pathname.startsWith(live)) return; // straight to the network, never stored
+  for (const folder of ["status/", "push/"]) {
+    if (url.pathname.startsWith(new URL(folder, self.registration.scope).pathname)) return; // live data and the alerts API: network only
+  }
   event.respondWith(networkFirst(request));
 });
 
@@ -50,3 +51,24 @@ async function networkFirst(request) {
     throw error;
   }
 }
+
+// Alerts. A notification must be shown for every push (the browser requires it), so a bad payload still shows something.
+self.addEventListener("push", (event) => {
+  let data = {};
+  try { data = event.data ? event.data.json() : {}; } catch { /* plain text or empty */ }
+  event.waitUntil(self.registration.showNotification(data.title || "jrflab home", {
+    body: data.body || "",
+    tag: data.tag || undefined,
+    icon: "pwa/icon-192.png",
+    data: { url: typeof data.url === "string" ? data.url : "./" },
+  }));
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const target = new URL((event.notification.data && event.notification.data.url) || "./", self.registration.scope).href;
+  event.waitUntil(self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((open) => {
+    const here = open.find((client) => client.url === target);
+    return here ? here.focus() : self.clients.openWindow(target);
+  }));
+});
