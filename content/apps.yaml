@@ -238,8 +238,8 @@ cloud:
   features:
   - title: Files that sync
     text: Keep files on the server and reach them from a browser, a computer or a phone.
-  - title: One place for family documents
-    text: Keep shared documents together so everyone finds the latest copy.
+  - title: Edit documents in the browser
+    text: Open a document, spreadsheet or presentation and edit it online, with no extra app to install.
   - title: Calendar and contacts
     text: Events and contacts can sync with your phone, so they are the same everywhere.
   - title: Boards for planning
