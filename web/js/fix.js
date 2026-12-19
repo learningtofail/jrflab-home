@@ -6,6 +6,11 @@ startStatus();
 const form = document.getElementById("fix-form");
 const note = document.getElementById("fix-note");
 const send = document.getElementById("fix-send");
+const messageLabel = document.getElementById("fix-message-label");
+const LABELS = { access: "Anything the admin should know, such as the name you want on the account (optional, up to 300 characters)" };
+const DEFAULT_LABEL = messageLabel.textContent;
+const syncLabel = () => { messageLabel.textContent = LABELS[form.elements.kind.value] || DEFAULT_LABEL; };
+form.addEventListener("change", syncLabel);
 const say = (text, kind = "info") => { note.textContent = text; note.dataset.kind = kind; };
 
 function show(id) {
@@ -27,9 +32,14 @@ setInterval(refreshDown, 5000);
 
 for (const radio of document.querySelectorAll('input[name="app"]')) radio.addEventListener("change", () => show(radio.value));
 
-const fromLink = new URLSearchParams(location.search).get("app");
+const params = new URLSearchParams(location.search);
+const kindParam = params.get("kind");
+const kindBox = kindParam && document.querySelector(`input[name="kind"][value="${CSS.escape(kindParam)}"]`);
+if (kindBox) kindBox.checked = true;
+const fromLink = params.get("app");
 const preset = fromLink && document.querySelector(`input[name="app"][value="${CSS.escape(fromLink)}"]`);
 if (preset) { preset.checked = true; show(preset.value); }
+syncLabel();
 
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
@@ -39,7 +49,7 @@ form.addEventListener("submit", async (event) => {
   try {
     const reply = await fetch("push/help", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ app: app.value, kind: form.elements.kind.value, message: form.elements.message.value, name: form.elements.name.value }),
+      body: JSON.stringify({ app: app.value, kind: form.elements.kind.value, message: form.elements.message.value, name: form.elements.name.value, contact: form.elements.contact.value }),
     });
     let doc = {};
     try { doc = await reply.json(); } catch { /* handled below */ }

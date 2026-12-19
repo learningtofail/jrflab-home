@@ -468,6 +468,16 @@ class HelpTest(Fixture):
         self.assertEqual((line["app"], line["kind"], line["name"]), ("jellyfin", "wont_open", "Sam"))
         self.assertEqual(oct((self.state / "inbox.jsonl").stat().st_mode & 0o777), "0o600")
 
+    def test_how_to_reach_me_is_optional_stored_and_shown_to_the_admin(self):
+        self.make_admin()
+        self.assertEqual(self.post("/push/help", {**self.GOOD, "contact": "  555 0100  "})[0], 200)
+        self.assertIn("Reach: 555 0100", self.sent[-1][1]["body"])
+        self.assertEqual(json.loads((self.state / "inbox.jsonl").read_text().splitlines()[-1])["contact"], "555 0100")
+        self.assertEqual(self.post("/push/help", self.GOOD)[0], 200)   # leaving it out is fine
+        self.assertNotIn("Reach:", self.sent[-1][1]["body"])
+        for bad in ("x" * 61, "a\x00b", 5):
+            self.assertEqual(self.post("/push/help", {**self.GOOD, "contact": bad}, ip="7.7.7.7")[0], 400, bad)
+
     def test_help_with_no_admin_device_is_saved_and_says_so(self):
         status, doc = self.post("/push/help", self.GOOD)
         self.assertEqual((status, doc["delivered"]), (200, 0))

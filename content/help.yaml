@@ -1,8 +1,4 @@
-contact: Email the admin.
-# The address is assembled in the browser so it is not plain text in the page source.
-contact_mail:
-  user: contactfaysal
-  domain: gmail.com
+contact: Not working? Tell the admin.
 report:
   - Which service, and what you were trying to do.
   - What you saw. A screenshot helps.
@@ -18,11 +14,11 @@ app_trouble:
 topics:
   - title: Ask for access
     steps:
-      - Email the admin and say which service you want.
+      - Open "Not working?", choose "I need an account", pick the service and send it.
       - The admin creates the account and helps you sign in, on home Wi-Fi.
   - title: Forgot your password
     steps:
-      - Email the admin and say which app. A temporary password is set for you.
+      - Open "Not working?", pick the app, choose "Something else" and say you forgot your password. A temporary password is set for you.
       - Sign in with it, then change it in the app's settings.
       - Save the new one in your phone's password manager.
   - title: Tailscale, for use away from home
@@ -33,8 +29,8 @@ topics:
   - title: Something is not working
     steps:
       - At home, check that you are on the home Wi-Fi. Away, check that Tailscale is on.
-      - Look at the status on the home page. If it says "Down", email the admin.
-      - Close the app, open it again, then send a report.
+      - Look at the status on the home page. If it says "Down", the admin has already been told.
+      - Close the app, open it again, then use "Not working?" to tell the admin.
   - title: This page will not load
     steps:
       - Away from home, turn on Tailscale first.

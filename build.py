@@ -197,7 +197,7 @@ def site_data(catalogue, changelog, helpdoc, services, today):
     recent = sorted((e for e in entries if (today - e["date"]).days <= 90), key=lambda e: e["date"], reverse=True)
     changes = [{"date": e["date"].isoformat(), "service": names.get(e["service"], "All services"),
                 "type": e["type"], "what": str(e["what"]), "action": str(e["action"])} for e in recent]
-    return {"version": 1, "web_search": catalogue["web_search"], "contact": helpdoc["contact"], "contact_mail": helpdoc["contact_mail"],
+    return {"version": 1, "web_search": catalogue["web_search"], "contact": helpdoc["contact"],
             "groups": groups, "changes": changes}
 
 
@@ -219,12 +219,6 @@ def embed(data):
 def copy_fonts(out):
     """Ship the self-hosted fonts and their licenses; the OFL asks for the license to travel with the files."""
     shutil.copytree(ROOT / "web" / "fonts", out / "fonts")
-
-
-def mail_span(mail, label, subject, body="", stamp=False):
-    """A contact link the browser assembles, so no mailto address sits in the page source."""
-    return (f'<span data-mail data-user="{esc(mail["user"])}" data-domain="{esc(mail["domain"])}" '
-            f'data-subject="{esc(subject)}" data-body="{esc(body)}"{" data-stamp" if stamp else ""}>{esc(label)}</span>')
 
 
 def app_icon_html(service):
@@ -254,7 +248,7 @@ def fix_body(services, apps, helpdoc):
     kinds = "".join(
         f'<label class="check"><input type="radio" name="kind" value="{k}"{" checked" if k == "wont_open" else ""}> {label}</label>'
         for k, label in (("wont_open", "It will not open"), ("sign_in", "It will not let me sign in"),
-                         ("slow", "It is slow or keeps stopping"), ("other", "Something else")))
+                         ("slow", "It is slow or keeps stopping"), ("other", "Something else"), ("access", "I need an account")))
     return f"""{masthead(home=False)}
 <main class="sheet fix-page">
 <h1>Something not working?</h1>
@@ -263,11 +257,13 @@ def fix_body(services, apps, helpdoc):
 {sections}
 <form id="fix-form" hidden>
 <fieldset><legend>What is happening</legend>{kinds}</fieldset>
-<div><label for="fix-message">Details (optional, up to 300 characters)</label>
+<div><label for="fix-message" id="fix-message-label">Details (optional, up to 300 characters)</label>
 <textarea id="fix-message" name="message" maxlength="300" rows="3"></textarea></div>
 <div><label for="fix-name">Your first name (optional)</label>
 <input id="fix-name" name="name" type="text" maxlength="30" autocomplete="off"></div>
-<p class="small">Do not type passwords or other private details. The message goes only to the admin.</p>
+<div><label for="fix-contact">How can the admin reach you? (optional)</label>
+<input id="fix-contact" name="contact" type="text" maxlength="60" autocomplete="off" placeholder="A phone number, an email address, or &quot;in person&quot;"></div>
+<p class="small">Do not type passwords. The message and how to reach you go only to the admin.</p>
 <p class="buttons"><button class="btn btn-primary" type="submit" id="fix-send">Tell the admin</button></p>
 </form>
 <p id="fix-note" class="alerts-note" role="status" aria-live="polite"></p>
@@ -276,7 +272,7 @@ def fix_body(services, apps, helpdoc):
 
 def app_body(service, entry, helpdoc):
     """One page per app: what it is, two ways in, what to do when it fails."""
-    name, mail = service["name"], helpdoc["contact_mail"]
+    name = service["name"]
     examples = "".join(f"<li>{esc(x)}</li>" for x in entry.get("examples") or [])
     about = f"<p>{esc(entry.get('about') or service['description'])}</p>" + (f"<ul>{examples}</ul>" if examples else "")
 
@@ -302,7 +298,6 @@ def app_body(service, entry, helpdoc):
         f'<figcaption>{esc(x["caption"])}</figcaption></figure>' for x in entry.get("screenshots") or [])
     shots_html = f'<section class="shots"><h2>What it looks like</h2><div class="shot-row">{shots}</div></section>' if shots else ""
 
-    request_body = f"I would like access to {name}.\nThe email address to use:\n"
     trouble_steps = trouble_steps_for(service, entry, helpdoc)
     trouble = "".join(f"<li>{esc(x)}</li>" for x in trouble_steps)
     return f"""{masthead(home=False)}
@@ -324,7 +319,7 @@ def app_body(service, entry, helpdoc):
 </div></details>
 <details name="gate"><summary class="btn">I need access</summary><div class="gate-body">
 <p>The admin sets up accounts, on home Wi-Fi.</p>
-<p>{mail_span(mail, f"Email the admin to ask for access to {name}", f"Access request: {name}", request_body)}</p>
+<p><a class="btn btn-primary" href="fix.html?app={esc(service["id"])}&amp;kind=access">Ask the admin for access</a></p>
 </div></details></section>
 <section><h2>If it is not working</h2><ol>{trouble}</ol>
 <p>Still stuck? <a href="fix.html?app={esc(service["id"])}">Tell the admin</a>.</p></section>
@@ -398,7 +393,7 @@ def build_home(catalogue, changelog, helpdoc, out, show_all, today, apps_doc=Non
     body = f"""{masthead(home=False)}
 <main class="sheet">
 <h1>Help and setup</h1>
-<p><strong><span data-mail data-user="{esc(helpdoc['contact_mail']['user'])}" data-domain="{esc(helpdoc['contact_mail']['domain'])}" data-subject="Home page help">{esc(helpdoc['contact'])}</span></strong> Include:</p><ul>{report}</ul>
+<p><strong><a href="fix.html">{esc(helpdoc['contact'])}</a></strong> It sends the admin a notification. Say:</p><ul>{report}</ul>
 {topics}
 <h2>Set up each app</h2>
 <div class="columns">{setup}</div>
@@ -408,7 +403,7 @@ def build_home(catalogue, changelog, helpdoc, out, show_all, today, apps_doc=Non
         (out / f"app-{s['id']}.html").write_text(
             page(s["name"], app_body(s, apps.get(s["id"]) or {}, helpdoc), '<script type="module" src="js/app.js"></script>\n'),
             encoding="utf-8")
-    (out / "help.html").write_text(page("Help and setup", body, '<script type="module" src="js/help.js"></script>\n'), encoding="utf-8")
+    (out / "help.html").write_text(page("Help and setup", body), encoding="utf-8")
     (out / "fix.html").write_text(
         page("Something not working?", fix_body(services, apps, helpdoc), '<script type="module" src="js/fix.js"></script>\n'), encoding="utf-8")
     (out / "alerts.html").write_text(

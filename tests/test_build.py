@@ -314,6 +314,7 @@ class BuildTest(unittest.TestCase):
             self.assertIn(f'name="kind" value="{kind}"', page)
         self.assertIn("js/fix.js", page)
         self.assertIn('id="fix-form" hidden', page)
+        self.assertIn('name="contact"', page)
         self.assertIn('href="fix.html"', (out / "index.html").read_text())
         self.assertNotIn("@", page)   # no address sits in the page source
         self.assertNotIn("data-mail", page)   # problems go to the admin by notification, not by email
@@ -321,6 +322,20 @@ class BuildTest(unittest.TestCase):
             app = (out / f"app-{sid}.html").read_text()
             self.assertIn("Tell the admin", app)
             self.assertNotIn("email the admin about this problem", app)
+
+    def test_no_email_anywhere_and_access_requests_use_the_notification_flow(self):
+        self.assertEqual(self.run_build(show_all=True), [])
+        out = self.tmp / "dist" / "home"
+        for path in out.rglob("*"):
+            if path.suffix in (".html", ".js", ".json", ".css"):
+                text = path.read_text(errors="ignore")
+                for needle in ("data-mail", "mailto:", "gmail", "contactfaysal"):
+                    self.assertNotIn(needle, text, f"{needle} in {path.name}")
+        self.assertFalse((out / "js" / "mail.js").exists())
+        for s in json.loads((out / "services.json").read_text())["services"]:
+            self.assertIn(f'fix.html?app={s["id"]}&amp;kind=access', (out / s["page"]).read_text())
+        self.assertIn('name="kind" value="access"', (out / "fix.html").read_text())
+        self.assertIn('href="fix.html"', (out / "help.html").read_text())
 
     def test_gate_script_edits_only_the_home_block_and_undoes_cleanly(self):
         import subprocess
