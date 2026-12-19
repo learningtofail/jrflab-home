@@ -523,6 +523,107 @@ class HelpTest(Fixture):
             push.STATE = old
 
 
+class GateTest(Fixture):
+    PASSWORD = "correct horse battery"
+
+    def setUp(self):
+        super().setUp()
+        self.conf = self.tmp / "conf"
+        self.conf.mkdir()
+        self.set_password(self.PASSWORD)
+        (self.conf / "session-key").write_text(push.b64e(os.urandom(32)) + "\n")
+        self.gate = push.Gate(self.conf, clock=lambda: self.clock[0])
+        self.api = push.Api(self.store, self.key, "maple tree", sender=self.sender, clock=lambda: self.clock[0], gate=self.gate)
+
+    def set_password(self, password):
+        (self.conf / "gate-password").write_text(push.hash_password(password) + "\n")
+
+    def login(self, password, ip="1.2.3.4"):
+        return self.api.auth("POST", "/auth/login", json.dumps({"password": password}).encode(), ip, {})
+
+    def check(self, cookie=None, accept="text/html", method="GET", uri="/fix.html?app=seerr"):
+        headers = {"Accept": accept, "X-Forwarded-Method": method, "X-Forwarded-Uri": uri}
+        if cookie is not None:
+            headers["Cookie"] = cookie
+        return self.api.auth("GET", "/auth/check", b"", "1.2.3.4", headers)
+
+    def cookie_of(self, headers):
+        return headers["Set-Cookie"].split(";", 1)[0]
+
+    def test_right_password_sets_a_secure_http_only_cookie_that_checks_out(self):
+        status, doc, headers = self.login(self.PASSWORD)
+        self.assertEqual(status, 200)
+        flags = headers["Set-Cookie"]
+        for needed in ("HttpOnly", "Secure", "SameSite=Lax", "Path=/", f"Max-Age={push.SESSION_SECONDS}"):
+            self.assertIn(needed, flags)
+        self.assertEqual(self.check(self.cookie_of(headers))[0], 200)
+
+    def test_wrong_password_is_refused_and_locks_out_after_five(self):
+        for _ in range(5):
+            status, doc, headers = self.login("nope nope nope")
+            self.assertEqual(status, 403)
+            self.assertNotIn("Set-Cookie", headers)
+        self.assertEqual(self.login(self.PASSWORD)[0], 429)
+        self.assertEqual(self.login(self.PASSWORD, ip="8.8.8.8")[0], 200)
+        self.clock[0] += push.BAD_CODE_WINDOW + 1
+        self.assertEqual(self.login(self.PASSWORD)[0], 200)
+
+    def test_signed_out_page_requests_are_sent_to_the_sign_in_page_and_data_requests_get_401(self):
+        status, _, headers = self.check()
+        self.assertEqual(status, 302)
+        self.assertEqual(headers["Location"], "/login.html?next=/fix.html?app=seerr")
+        self.assertEqual(self.check(accept="application/json")[0], 401)
+        self.assertEqual(self.check(method="POST")[0], 401)
+
+    def test_next_address_is_only_ever_a_safe_path_on_this_site(self):
+        for bad in ("//evil.example/x", "https://evil.example/", "/a\\b", "javascript:alert(1)", "/login.html", "/auth/check", "/x" * 200):
+            self.assertEqual(self.check(uri=bad)[2]["Location"], "/login.html", bad)
+
+    def test_tampered_expired_or_foreign_cookies_do_not_pass(self):
+        cookie = self.cookie_of(self.login(self.PASSWORD)[2])
+        name, token = cookie.split("=", 1)
+        expires, sig = token.split(".")
+        for bad in (f"{name}={int(expires) + 99}.{sig}", f"{name}={expires}.{sig[:-2]}AA", f"{name}=", f"{name}=abc", "other=" + token, ""):
+            self.assertEqual(self.check(bad)[0], 302, bad)
+        self.clock[0] += push.SESSION_SECONDS + 1
+        self.assertEqual(self.check(cookie)[0], 302)
+
+    def test_changing_the_password_signs_everyone_out(self):
+        cookie = self.cookie_of(self.login(self.PASSWORD)[2])
+        self.assertEqual(self.check(cookie)[0], 200)
+        self.set_password("a different password")
+        self.assertEqual(self.check(cookie)[0], 302)
+        self.assertEqual(self.login(self.PASSWORD)[0], 403)
+        self.assertEqual(self.login("a different password")[0], 200)
+
+    def test_cookie_is_found_among_other_cookies_and_logout_clears_it(self):
+        cookie = self.cookie_of(self.login(self.PASSWORD)[2])
+        self.assertEqual(self.check(f"theme=dark; {cookie}; x=1")[0], 200)
+        status, _, headers = self.api.auth("POST", "/auth/logout", b"", "1.2.3.4", {})
+        self.assertEqual(status, 200)
+        self.assertIn("Max-Age=0", headers["Set-Cookie"])
+
+    def test_nothing_passes_when_the_sign_in_is_not_set_up(self):
+        (self.conf / "gate-password").unlink()
+        self.assertEqual(self.check(self.cookie_of({"Set-Cookie": "home_session=1.AAAA"}))[0], 302)
+        self.assertEqual(self.login("anything at all")[0], 404)
+
+    def test_bad_requests(self):
+        self.assertEqual(self.api.auth("POST", "/auth/login", b"not json", "1.2.3.4", {})[0], 400)
+        self.assertEqual(self.login("x" * 300)[0], 400)
+        self.assertEqual(self.api.auth("GET", "/auth/login", b"", "1.2.3.4", {})[0], 405)
+        self.assertEqual(self.api.auth("GET", "/auth/nope", b"", "1.2.3.4", {})[0], 404)
+
+    def test_only_a_hash_is_stored_and_the_hash_checks_the_password(self):
+        record = (self.conf / "gate-password").read_text()
+        self.assertTrue(record.startswith("scrypt$"))
+        self.assertNotIn(self.PASSWORD, record)
+        self.assertTrue(push.password_matches(record, self.PASSWORD))
+        self.assertFalse(push.password_matches(record, "wrong"))
+        self.assertFalse(push.password_matches("garbage", "x"))
+        self.assertNotEqual(push.hash_password("same"), push.hash_password("same"))   # a fresh salt each time
+
+
 class ServerTest(Fixture):
     def test_real_socket_round_trip(self):
         sock = Path(tempfile.mkdtemp()) / "p.sock"

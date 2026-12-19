@@ -7,10 +7,20 @@ const SHELL = ["__SHELL__"];
 const CACHE = `home-${BUILD}`;
 const WAIT_MS = 4000;
 
+// A response is worth keeping only when it came straight from this site. If the family sign-in is on and the person
+// is signed out, the server redirects to the sign-in page; that must never be stored as if it were the real page.
+const keepable = (response) => response.ok && response.type === "basic" && !response.redirected;
+
 self.addEventListener("install", (event) => {
   event.waitUntil(
     caches.open(CACHE)
-      .then((cache) => cache.addAll(SHELL.map((url) => new Request(url, { cache: "reload" }))))
+      .then(async (cache) => {
+        await Promise.all(SHELL.map(async (url) => {
+          const response = await fetch(new Request(url, { cache: "reload" }));
+          if (!keepable(response)) throw new Error(`not cacheable: ${url}`);
+          await cache.put(url, response);
+        }));
+      })
       .then(() => self.skipWaiting()),
   );
 });
@@ -39,7 +49,7 @@ async function networkFirst(request) {
   try {
     const timeout = new Promise((_, reject) => setTimeout(() => reject(new Error("slow")), WAIT_MS));
     const response = await Promise.race([fetch(request), timeout]);
-    if (response.ok) cache.put(request, response.clone());
+    if (keepable(response)) cache.put(request, response.clone());
     return response;
   } catch (error) {
     const kept = await cache.match(request, { ignoreSearch: true });

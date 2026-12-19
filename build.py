@@ -140,7 +140,7 @@ def leaks(folder, allowed):
     return found
 
 
-def page(title, body, scripts="", page_class=""):
+def page(title, body, scripts="", page_class="", pwa=True):
     return (
         '<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n'
         '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
@@ -158,7 +158,7 @@ def page(title, body, scripts="", page_class=""):
         '<link rel="preload" href="fonts/atkinson-hyperlegible-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>\n'
         '<link rel="preload" href="fonts/archivo-latin-800-normal.woff2" as="font" type="font/woff2" crossorigin>\n'
         '<script src="theme.js"></script>\n'
-        '<script src="pwa.js" defer></script>\n'
+        f'{"<script src=\"pwa.js\" defer></script>" + chr(10) if pwa else ""}'
         f"{scripts}</head>\n<body{f' class="{page_class}"' if page_class else ''}>\n{body}\n</body>\n</html>\n"
     )
 
@@ -326,6 +326,23 @@ def app_body(service, entry, helpdoc):
 </main>"""
 
 
+def login_body():
+    return f"""<header class="mast"><div class="mast-inner"><span class="wordmark">jrflab home<b>.</b></span>
+<nav class="mast-meta" aria-label="Site"><button class="theme-toggle" type="button" hidden>Dark theme</button></nav></div></header>
+<main class="sheet login-page">
+<h1>Family sign-in</h1>
+<p>Type the family password to open the home page. If you do not have it, ask the admin.</p>
+<form id="login-form" method="post" action="login.html">
+<input class="visually-hidden" type="text" name="username" value="family" autocomplete="username" tabindex="-1" aria-hidden="true" readonly>
+<div><label for="login-password">Password</label>
+<input id="login-password" name="password" type="password" autocomplete="current-password" required autofocus></div>
+<p class="buttons"><button class="btn btn-primary" type="submit" id="login-send">Sign in</button></p>
+<p id="login-note" class="alerts-note" role="status" aria-live="polite"></p>
+</form>
+<noscript><p>Signing in needs JavaScript.</p></noscript>
+</main>"""
+
+
 def alerts_body(services):
     boxes = "".join(
         f'<label class="check"><input type="checkbox" name="service" value="{esc(s["id"])}"> {esc(s["name"])}</label>'
@@ -406,6 +423,8 @@ def build_home(catalogue, changelog, helpdoc, out, show_all, today, apps_doc=Non
     (out / "help.html").write_text(page("Help and setup", body), encoding="utf-8")
     (out / "fix.html").write_text(
         page("Something not working?", fix_body(services, apps, helpdoc), '<script type="module" src="js/fix.js"></script>\n'), encoding="utf-8")
+    (out / "login.html").write_text(
+        page("Family sign-in", login_body(), '<script type="module" src="js/login.js"></script>\n', pwa=False), encoding="utf-8")
     (out / "alerts.html").write_text(
         page("Alerts", alerts_body(services), '<script type="module" src="js/alerts.js"></script>\n'), encoding="utf-8")
     listed = [{"id": s["id"], "name": s["name"], "page": f"app-{s['id']}.html"} for s in services]

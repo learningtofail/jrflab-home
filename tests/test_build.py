@@ -249,7 +249,10 @@ class BuildTest(unittest.TestCase):
             self.assertIn('rel="manifest" href="manifest.json"', html, page.name)
             self.assertIn('name="theme-color"', html, page.name)
             self.assertIn('rel="apple-touch-icon"', html, page.name)
-            self.assertIn('src="pwa.js"', html, page.name)
+            if page.name == "login.html":
+                self.assertNotIn('src="pwa.js"', html)   # no worker before sign-in
+            else:
+                self.assertIn('src="pwa.js"', html, page.name)
 
     def test_service_worker_lists_shell_and_never_caches_status(self):
         self.assertEqual(self.run_build(show_all=True), [])
@@ -342,6 +345,25 @@ class BuildTest(unittest.TestCase):
         self.assertNotRegex(css, r"\.mast-meta a:not\(:first-child\)\s*\{[^}]*display\s*:\s*none")
         self.assertIn("flex-wrap:wrap", css.split("@media (max-width:720px)", 1)[1].split("}", 8)[0] + css.split("@media (max-width:720px)", 1)[1][:600])
 
+    def test_login_page_is_plain_and_not_a_worker_page(self):
+        self.assertEqual(self.run_build(show_all=True), [])
+        out = self.tmp / "dist" / "home"
+        page = (out / "login.html").read_text()
+        self.assertIn('type="password"', page)
+        self.assertIn('autocomplete="current-password"', page)
+        self.assertIn('autocomplete="username"', page)
+        self.assertIn("js/login.js", page)
+        self.assertNotIn("pwa.js", page)          # no worker is installed from the sign-in page
+        self.assertIn("auth/login", (out / "js" / "login.js").read_text())
+        self.assertNotIn("localStorage", (out / "js" / "login.js").read_text())
+
+    def test_service_worker_never_keeps_a_redirected_or_failed_response(self):
+        self.assertEqual(self.run_build(show_all=True), [])
+        worker = (self.tmp / "dist" / "home" / "sw.js").read_text()
+        self.assertIn("!response.redirected", worker)
+        self.assertIn('response.type === "basic"', worker)
+        self.assertNotIn("cache.addAll", worker)
+
     def test_gate_script_edits_only_the_home_block_and_undoes_cleanly(self):
         import subprocess
         script = (ROOT / "ops" / "droplet" / "enable-gate.sh").read_text()
@@ -350,22 +372,36 @@ class BuildTest(unittest.TestCase):
         caddy = self.tmp / "Caddyfile"
         caddy.write_text(original)
 
-        def run(mode, directive="basic_auth", digest="$2a$14$abc"):
-            subprocess.run([sys.executable, "-c", code, str(caddy), mode], check=True,
-                           env={"HASH": digest, "DIRECTIVE": directive, "PATH": ""})
+        def run(mode):
+            subprocess.run([sys.executable, "-c", code, str(caddy), mode], check=True, env={"PATH": ""})
         run("on")
-        run("on", digest="$2a$14$new")
+        run("on")
         text = caddy.read_text()
-        self.assertEqual(text.count("@gated not path"), 1)
-        self.assertIn("$2a$14$new", text)
-        self.assertNotIn("$2a$14$abc", text)
+        self.assertEqual(text.count("forward_auth @gated"), 1)
+        self.assertEqual(text.count("handle /auth/*"), 1)
+        self.assertNotIn("basic_auth", text)
         self.assertTrue(text.startswith("watch.jrflab.dev {\n\trespond ok\n}\n"))
-        self.assertLess(text.index("@gated"), text.index("handle_path /status"))
-        for kept in ("/manifest.json", "/sw.js", "/pwa/*"):
-            self.assertIn(kept, text.split("@gated not path", 1)[1].split("\n", 1)[0])
-        self.assertNotIn("/push/help", text.split("@gated not path", 1)[1].split("\n", 1)[0])
+        self.assertLess(text.index("forward_auth"), text.index("handle_path /status"))
+        matcher = text.split("@gated not path", 1)[1].split("\n", 1)[0]
+        for kept in ("/login.html", "/js/login.js", "/style.css", "/manifest.json", "/sw.js", "/pwa/*", "/auth/*", "/push/key"):
+            self.assertIn(kept, matcher)
+        for gated in ("/push/help", "/status", "/index.html", "/fix.html"):
+            self.assertNotIn(gated, matcher)
         run("off")
         self.assertEqual(caddy.read_text(), original)
+
+    def test_gate_script_removes_the_older_popup_password_block(self):
+        import subprocess
+        script = (ROOT / "ops" / "droplet" / "enable-gate.sh").read_text()
+        code = script.split("<<'PY'\n", 1)[1].split("\nPY\n", 1)[0]
+        base = (ROOT / "ops" / "droplet" / "Caddyfile.home").read_text()
+        old = base.replace("\t# Status and feed files", "\t# Family password (enable-gate.sh)\n\t@gated not path /sw.js\n\tbasic_auth @gated {\n\t\tfamily $2a$14$x\n\t}\n\t# Status and feed files", 1)
+        caddy = self.tmp / "Caddyfile"
+        caddy.write_text(old)
+        subprocess.run([sys.executable, "-c", code, str(caddy), "on"], check=True, env={"PATH": ""})
+        text = caddy.read_text()
+        self.assertNotIn("basic_auth", text)
+        self.assertIn("forward_auth", text)
 
 
 if __name__ == "__main__":

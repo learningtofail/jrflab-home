@@ -84,12 +84,15 @@ iPhone and iPad: alerts work only from the page added to the Home Screen (iOS 16
 
 Limits: 300 characters, 3 messages per address per hour, 30 per day in total. If no admin device is marked, the page says the message will be seen next time the admin checks (`home-push inbox`). There is no email fallback.
 
-## Family password
+## Family sign-in
 
-    sudo sh ops/droplet/enable-gate.sh          set or change it (typed twice on the droplet, hidden)
-    sudo sh ops/droplet/enable-gate.sh --off    remove it
+    sudo sh ops/droplet/enable-gate.sh              turn it on (asks for the password the first time)
+    sudo sh ops/droplet/enable-gate.sh --password   change the password only (signs everyone out)
+    sudo sh ops/droplet/enable-gate.sh --off        turn it off
 
-One shared login: user name `family` plus the password. Only the hash goes in the Caddyfile (backed up first, validated, restored if Caddy refuses it). Left open on purpose: `manifest.json`, `sw.js`, `pwa/` (a browser fetches them without the password, so the page could not be installed otherwise), and the alerts calls that have their own code. Everything else, including the status files and "Tell the admin", needs the password. After enabling it, each phone signs in once; an installed app may ask again after the browser forgets the login. To change the password, run the script again.
+People type one shared password into a normal form on the site (`login.html`), not a browser popup. The password is typed on the droplet terminal, hidden, and only a salted scrypt hash is stored (`/etc/dvara-push/gate-password`). Signing in sets a signed cookie (`home_session`: Secure, HttpOnly, SameSite=Lax, 30 days). Caddy asks the push service to check the cookie (`forward_auth`) before serving any page; signed-out page requests are redirected to the sign-in form and data requests get 401. Five wrong passwords from one address lock it out for ten minutes. Changing the password signs everyone out. Run `install-push.sh` first so `home-push` knows `set-password`.
+
+Left open on purpose: the sign-in page and what it needs to draw, `manifest.json`, `sw.js`, `pwa/`, and the alerts calls that have their own code. The service worker never keeps a redirected response, so the sign-in page is never cached as the home page. The Caddyfile is backed up first, validated, and restored if Caddy refuses it. Running the script also removes the older popup-password block.
 
 ## Push key (health checker to droplet)
 

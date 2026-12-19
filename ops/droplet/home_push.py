@@ -4,6 +4,7 @@
     home-push serve        the small API behind /push/* (runs as a service, listens on a unix socket)
     home-push notify       compare the latest public.json with the last one seen and send alerts (run every minute)
     home-push genkey       create the VAPID key pair if it does not exist
+    home-push set-password set or change the family password for the sign-in page (typed on the terminal, hidden)
     home-push list         show subscriptions (admin; endpoints are never printed)
     home-push remove ID    delete one subscription (ID from `list`)
     home-push admin ID [off]  mark a subscription as the admin's: it also gets "Tell the admin" messages
@@ -18,12 +19,15 @@ is implemented here, so there is no pip package on the host.
 Secrets and data:
   /etc/dvara-push/vapid-private.pem  the push signing key (never leaves the droplet)
   /etc/dvara-push/code               the code the admin gives people so they can turn alerts on
+  /etc/dvara-push/gate-password      the family password, stored as a salted scrypt hash (never the password)
+  /etc/dvara-push/session-key        signs the sign-in cookies
   /var/lib/dvara-push/               subscriptions.json (push addresses: treat as secret), state.json, inbox.jsonl (help messages)
 """
 import base64
 import contextlib
 import datetime as dt
 import fcntl
+import getpass
 import hashlib
 import hmac
 import json
@@ -309,11 +313,126 @@ def load_services(path=None):
         return {}
 
 
+# ---------------------------------------------------------------- the family sign-in
+
+COOKIE = "home_session"
+SESSION_SECONDS = 30 * 86400
+PASSWORD_MIN = 10
+PASSWORD_MAX = 200
+SCRYPT = (2 ** 14, 8, 1)     # n, r, p: about 16 MiB and a tenth of a second per try
+
+
+def hash_password(password, salt=None):
+    salt = salt or os.urandom(16)
+    n, r, p = SCRYPT
+    digest = hashlib.scrypt(password.encode(), salt=salt, n=n, r=r, p=p, dklen=32)
+    return f"scrypt${n}${r}${p}${b64e(salt)}${b64e(digest)}"
+
+
+def password_matches(record, given):
+    try:
+        kind, n, r, p, salt, digest = record.strip().split("$")
+        if kind != "scrypt":
+            return False
+        got = hashlib.scrypt(given.encode(), salt=b64d(salt), n=int(n), r=int(r), p=int(p), dklen=32)
+        return hmac.compare_digest(got, b64d(digest))
+    except (ValueError, TypeError):
+        return False
+
+
+def safe_next(uri):
+    """A same-site path to return to after sign-in, or '' when the address is not safe to follow."""
+    if (not isinstance(uri, str) or not uri.startswith("/") or uri.startswith("//") or "\\" in uri
+            or len(uri) > 300 or not uri.isprintable() or uri.startswith("/login.html") or uri.startswith("/auth/")):
+        return ""
+    return uri
+
+
+class Gate:
+    """One shared family password and signed session cookies. Both secrets live in /etc/dvara-push."""
+
+    def __init__(self, conf=None, clock=time.time):
+        self.conf, self.clock = Path(conf or CONF), clock
+
+    def _read(self, name):
+        try:
+            return (self.conf / name).read_bytes().strip()
+        except OSError:
+            return b""
+
+    def enabled(self):
+        return bool(self._read("gate-password")) and bool(self._read("session-key"))
+
+    def check_password(self, given):
+        record = self._read("gate-password").decode("utf-8", "replace")
+        return bool(record) and password_matches(record, given)
+
+    def _key(self):
+        # Tied to the stored password record, so changing the password signs everyone out.
+        return hashlib.sha256(self._read("session-key") + b"|" + self._read("gate-password")).digest()
+
+    def token(self):
+        expires = str(int(self.clock()) + SESSION_SECONDS)
+        sig = hmac.new(self._key(), expires.encode(), hashlib.sha256).digest()
+        return f"{expires}.{b64e(sig)}"
+
+    def valid(self, token):
+        if not self.enabled() or not isinstance(token, str) or token.count(".") != 1:
+            return False
+        expires, sig = token.split(".")
+        if not expires.isdigit() or int(expires) < self.clock():
+            return False
+        want = hmac.new(self._key(), expires.encode(), hashlib.sha256).digest()
+        try:
+            return hmac.compare_digest(want, b64d(sig))
+        except (ValueError, TypeError):
+            return False
+
+
+def cookie_value(header):
+    for part in (header or "").split(";"):
+        name, _, value = part.strip().partition("=")
+        if name == COOKIE:
+            return value
+    return ""
+
+
+def set_password_cli(conf=None):
+    """Ask for the family password on the terminal (hidden, twice) and store its hash."""
+    conf = Path(conf or CONF)
+    first = getpass.getpass("New family password (at least 10 characters, typing is hidden): ")
+    if getpass.getpass("Type it again: ") != first:
+        print("The two did not match; nothing changed.", file=sys.stderr)
+        return 1
+    if not PASSWORD_MIN <= len(first) <= PASSWORD_MAX:
+        print(f"Use {PASSWORD_MIN} to {PASSWORD_MAX} characters; nothing changed.", file=sys.stderr)
+        return 1
+    conf.mkdir(parents=True, exist_ok=True)
+    for name, data in (("session-key", None), ("gate-password", hash_password(first).encode())):
+        path = conf / name
+        if data is None and path.exists():
+            continue
+        data = data if data is not None else b64e(os.urandom(32)).encode()
+        fd, tmp = tempfile.mkstemp(dir=conf, prefix=f".{name}.")
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data + b"\n")
+        os.chmod(tmp, 0o640)
+        try:
+            import grp
+            os.chown(tmp, 0, grp.getgrnam("dvara-push").gr_gid)
+        except (ImportError, KeyError, PermissionError, OSError):
+            pass
+        os.replace(tmp, path)
+    print("Family password saved. Everyone is signed out and signs in again with the new one.")
+    return 0
+
+
 # ---------------------------------------------------------------- the API
 
 class Api:
-    def __init__(self, store, key, code, sender=deliver, services=load_services, clock=time.time):
+    def __init__(self, store, key, code, sender=deliver, services=load_services, clock=time.time, gate=None):
         self.store, self.key, self.code = store, key, code
+        self.gate = gate or Gate(clock=clock)
         self.sender, self.services, self.clock = sender, services, clock
         self.lock = threading.Lock()
         self.hits, self.misses, self.tests = {}, {}, {}
@@ -367,6 +486,42 @@ class Api:
             return routes[path](doc, ip)
         except Invalid as error:
             return 400, {"error": str(error)}
+
+    def auth(self, method, path, body, ip, headers):
+        """Sign-in routes. Returns (status, document, extra response headers)."""
+        if path == "/auth/check":
+            if self.gate.valid(cookie_value(headers.get("Cookie"))):
+                return 200, {"ok": True}, {}
+            wants_page = "text/html" in (headers.get("Accept") or "") and headers.get("X-Forwarded-Method", "GET") == "GET"
+            if wants_page:
+                back = safe_next(headers.get("X-Forwarded-Uri", ""))
+                where = "/login.html" + (f"?next={urllib.parse.quote(back, safe='/?&=%')}" if back else "")
+                return 302, {}, {"Location": where}
+            return 401, {"error": "Sign in first."}, {}
+        if path not in ("/auth/login", "/auth/logout"):
+            return 404, {"error": "Not found."}, {}
+        if method != "POST":
+            return 405, {"error": "Use POST."}, {}
+        if path == "/auth/logout":
+            return 200, {"ok": True}, {"Set-Cookie": f"{COOKIE}=; Max-Age=0; Path=/; Secure; HttpOnly; SameSite=Lax"}
+        if self._busy(ip):
+            return 429, {"error": "Too many tries. Wait a minute and try again."}, {}
+        if self._locked_out(ip):
+            return 429, {"error": "Too many wrong passwords. Wait ten minutes and try again."}, {}
+        try:
+            doc = json.loads(body)
+            given = doc.get("password") if isinstance(doc, dict) else None
+        except (ValueError, UnicodeDecodeError):
+            given = None
+        if not isinstance(given, str) or not given or len(given) > PASSWORD_MAX:
+            return 400, {"error": "Type the family password."}, {}
+        if not self.gate.enabled():
+            return 404, {"error": "Sign-in is not turned on."}, {}
+        if not self.gate.check_password(given):
+            self._miss(ip)
+            return 403, {"error": "That password is not right."}, {}
+        cookie = f"{COOKIE}={self.gate.token()}; Max-Age={SESSION_SECONDS}; Path=/; Secure; HttpOnly; SameSite=Lax"
+        return 200, {"ok": True}, {"Set-Cookie": cookie}
 
     def _known(self):
         ids = set(self.services())
@@ -643,9 +798,11 @@ def make_handler(api):
         def _ip(self):
             return self.headers.get("X-Forwarded-For", "local").split(",")[-1].strip() or "local"
 
-        def _answer(self, status, doc):
+        def _answer(self, status, doc, extra=None):
             raw = json.dumps(doc).encode()
             self.send_response(status)
+            for name, value in (extra or {}).items():
+                self.send_header(name, value)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(raw)))
             self.send_header("Cache-Control", "no-store")
@@ -664,6 +821,8 @@ def make_handler(api):
                     return self._answer(413, {"error": "That request is too large."})
                 body = self.rfile.read(size)
             path = urllib.parse.urlsplit(self.path).path
+            if path.startswith("/auth/"):
+                return self._answer(*api.auth(method, path, body, self._ip(), self.headers))
             self._answer(*api.handle(method, path, body, self._ip()))
 
         def do_GET(self):
@@ -715,6 +874,8 @@ def main(argv=None):
         return serve()
     elif command == "notify":
         print(notify(key=load_key()))
+    elif command == "set-password":
+        return set_password_cli()
     elif command == "genkey":
         print("created" if genkey() else "already exists")
     elif command == "list":
