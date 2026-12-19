@@ -393,7 +393,8 @@ li { overflow-wrap:anywhere; }
 .fix-page textarea, .fix-page input[type="text"] { font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--line-strong); border-radius: 0.5rem; padding: 0.5rem 0.65rem; width: 100%; box-sizing: border-box; margin-top: 0.25rem; }
 .fix-page form { display: grid; gap: 1rem; max-width: 34rem; }
 .fix-page .small { font-size: 0.9rem; color: var(--muted); }
-.fix-page .app-picks { display: grid; grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr)); gap: 0 1rem; }
+.fix-page .app-picks { display: grid; grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); gap: 0 1rem; }
+.fix-page .pick-name { color: var(--muted, inherit); }
 .fix-page input:focus-visible, .fix-page textarea:focus-visible, .fix-page button:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
 
 /* Family sign-in */

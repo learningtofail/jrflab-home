@@ -7,6 +7,7 @@
 # Keep this file free of personal details: it is published.
 
 jellyfin:
+  short: Movies, shows and live TV
   about: Movies, shows and live TV from our own library, on any screen at home.
   examples:
   - Watch a movie on the TV tonight.
@@ -49,6 +50,7 @@ jellyfin:
   extra_trouble:
   - A TV away from home usually cannot connect, because it cannot run Tailscale.
 navidrome:
+  short: Music and playlists
   about: Our household music library, with albums and playlists to stream or keep on your phone.
   examples:
   - Start a playlist on your phone.
@@ -96,6 +98,7 @@ navidrome:
     label: More music apps that work with our server
     url: https://www.navidrome.org/apps/
 seerr:
+  short: Ask for a movie or show
   about: Seerr is where you ask for a movie or show we do not have yet.
   examples:
   - Search for a film you heard about.
@@ -117,6 +120,7 @@ seerr:
   - No duplicate requests, because the library status is shown.
   - Works from anywhere, with no Tailscale needed.
 immich:
+  short: Photos and videos
   about: Immich keeps our photos and videos on our own server, in a timeline you can search and share.
   examples:
   - Back up your phone's photos automatically.
@@ -140,6 +144,7 @@ immich:
   - Searching and face grouping run on our own server.
   - While it is new, keep another copy of anything precious.
 audiobookshelf:
+  short: Audiobooks and podcasts
   about: Audiobookshelf plays audiobooks and podcasts, and remembers where each person stopped.
   examples:
   - Carry on an audiobook in the car.
@@ -167,6 +172,7 @@ audiobookshelf:
     why: The official app. Download books for offline listening.
     store: https://play.google.com/store/apps/details?id=com.audiobookshelf.app
 kavita:
+  short: Manga, comics and ebooks
   about: Kavita is our reading room for manga, comics and ebooks.
   examples:
   - Read the next volume of a manga series.
@@ -188,6 +194,7 @@ kavita:
   - Your own reading history and favourites.
   - Works with reading apps that support the OPDS standard.
 karakeep:
+  short: Saved links and bookmarks
   about: Karakeep is a private place to save things from the web so you can find them later.
   examples:
   - Save an article to read tonight.
@@ -209,6 +216,7 @@ karakeep:
   - No ads, and no company deciding what you see.
   - A saved copy of the page can outlast the original link.
 miniflux:
+  short: News feeds
   about: Miniflux collects news and blogs you follow into one calm, fast reading list.
   examples:
   - Catch up on the sites you follow.
@@ -230,6 +238,7 @@ miniflux:
   - A quick read of what is new, then you are done.
   - Your reading list belongs to you and moves with you.
 cloud:
+  short: Files, calendar and documents
   about: Cloud is our family file store, calendar and address book, on our own server.
   examples:
   - Keep documents where the whole family can reach them.

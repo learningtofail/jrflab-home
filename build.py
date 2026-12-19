@@ -233,12 +233,19 @@ def trouble_steps_for(service, entry, helpdoc):
     return [helpdoc["app_trouble"][service["access"]], *helpdoc["app_trouble"]["common"], *(entry.get("extra_trouble") or [])]
 
 
+def pick_label(service, apps):
+    """What the app does first, then its name: people know the job before they know the product."""
+    short = (apps.get(service["id"]) or {}).get("short")
+    name = esc(service["name"])
+    return f'{esc(short)} <span class="pick-name">({name})</span>' if short else name
+
+
 def fix_body(services, apps, helpdoc):
     """Something not working? Pick the app, see its status and steps, then tell the admin."""
     picks = "".join(
-        f'<label class="check"><input type="radio" name="app" value="{esc(s["id"])}"> {esc(s["name"])}</label>' for s in services)
+        f'<label class="check"><input type="radio" name="app" value="{esc(s["id"])}"><span>{pick_label(s, apps)}</span></label>' for s in services)
     sections = "".join(
-        f'<section class="fix-app" data-fix="{esc(s["id"])}" hidden><h2>{esc(s["name"])}</h2>'
+        f'<section class="fix-app" data-fix="{esc(s["id"])}" hidden><h2>{pick_label(s, apps)}</h2>'
         f'<p class="status" data-status="{esc(s["id"])}" data-state="unknown"><span class="shape" aria-hidden="true"></span><span class="word">Can\'t check</span></p>'
         f'<p class="hint" data-hint="{esc(s["id"])}">Status is unavailable. Try it.</p>'
         f'<p class="fix-down" hidden>The checker already sees this as not working, so the admin has been told. You can still add details below.</p>'
@@ -343,9 +350,9 @@ def login_body():
 </main>"""
 
 
-def alerts_body(services):
+def alerts_body(services, apps):
     boxes = "".join(
-        f'<label class="check"><input type="checkbox" name="service" value="{esc(s["id"])}"> {esc(s["name"])}</label>'
+        f'<label class="check"><input type="checkbox" name="service" value="{esc(s["id"])}"><span>{pick_label(s, apps)}</span></label>'
         for s in services)
     return f"""{masthead(home=False)}
 <main class="sheet alerts-page">
@@ -426,7 +433,7 @@ def build_home(catalogue, changelog, helpdoc, out, show_all, today, apps_doc=Non
     (out / "login.html").write_text(
         page("Family sign-in", login_body(), '<script type="module" src="js/login.js"></script>\n', pwa=False), encoding="utf-8")
     (out / "alerts.html").write_text(
-        page("Alerts", alerts_body(services), '<script type="module" src="js/alerts.js"></script>\n'), encoding="utf-8")
+        page("Alerts", alerts_body(services, apps), '<script type="module" src="js/alerts.js"></script>\n'), encoding="utf-8")
     listed = [{"id": s["id"], "name": s["name"], "page": f"app-{s['id']}.html"} for s in services]
     (out / "services.json").write_text(json.dumps({"services": listed}, indent=1) + "\n", encoding="utf-8")   # names for alert text
     for asset in ("style.css", "theme.js", "pwa.js"):
