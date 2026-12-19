@@ -1,0 +1,60 @@
+// "Something not working?": show the app's live status and the steps to try, then tell the admin.
+// The message goes to /push/help on this site; nothing is stored in the page.
+import { startStatus, stateOf } from "./status.js";
+import { wireMail } from "./mail.js";
+
+wireMail();
+startStatus();
+
+const form = document.getElementById("fix-form");
+const note = document.getElementById("fix-note");
+const send = document.getElementById("fix-send");
+const mailRow = document.getElementById("fix-mail");
+const say = (text, kind = "info") => { note.textContent = text; note.dataset.kind = kind; };
+
+function show(id) {
+  for (const section of document.querySelectorAll("[data-fix]")) section.hidden = section.dataset.fix !== id;
+  form.hidden = false;
+  note.textContent = "";
+  mailRow.hidden = true;
+  refreshDown();
+}
+
+function refreshDown() {
+  const picked = document.querySelector('input[name="app"]:checked');
+  for (const section of document.querySelectorAll("[data-fix]")) {
+    const down = !section.hidden && stateOf(section.dataset.fix) === "down";
+    section.querySelector(".fix-down").hidden = !down;
+  }
+  return picked;
+}
+setInterval(refreshDown, 5000);
+
+for (const radio of document.querySelectorAll('input[name="app"]')) radio.addEventListener("change", () => show(radio.value));
+
+const fromLink = new URLSearchParams(location.search).get("app");
+const preset = fromLink && document.querySelector(`input[name="app"][value="${CSS.escape(fromLink)}"]`);
+if (preset) { preset.checked = true; show(preset.value); }
+
+form.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const app = document.querySelector('input[name="app"]:checked');
+  if (!app) return say("Pick which app has the problem.", "error");
+  send.disabled = true;
+  try {
+    const reply = await fetch("push/help", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ app: app.value, kind: form.elements.kind.value, message: form.elements.message.value, name: form.elements.name.value }),
+    });
+    let doc = {};
+    try { doc = await reply.json(); } catch { /* handled below */ }
+    if (!reply.ok) throw new Error(doc.error || "That did not go through. Email the admin instead.");
+    form.elements.message.value = "";
+    if (doc.delivered > 0) say("Sent. The admin has been told.", "ok");
+    else { say("Saved for the admin, but their phone is not set up to be alerted yet. Please also email.", "info"); mailRow.hidden = false; }
+  } catch (error) {
+    say(error.message || "Cannot reach the home server. Email the admin instead.", "error");
+    mailRow.hidden = false;
+  }
+  send.disabled = false;
+});

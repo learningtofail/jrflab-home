@@ -301,6 +301,47 @@ class BuildTest(unittest.TestCase):
         self.assertIn("showNotification", worker)
         self.assertIn('"push/"', worker)
 
+    def test_fix_page_lists_every_app_with_steps_and_a_way_to_tell_the_admin(self):
+        self.assertEqual(self.run_build(show_all=True), [])
+        out = self.tmp / "dist" / "home"
+        page = (out / "fix.html").read_text()
+        listed = json.loads((out / "services.json").read_text())["services"]
+        for s in listed:
+            self.assertIn(f'name="app" value="{s["id"]}"', page)
+            self.assertIn(f'data-fix="{s["id"]}"', page)
+            self.assertIn(f'fix.html?app={s["id"]}', (out / s["page"]).read_text())
+        for kind in ("wont_open", "sign_in", "slow", "other"):
+            self.assertIn(f'name="kind" value="{kind}"', page)
+        self.assertIn("js/fix.js", page)
+        self.assertIn('id="fix-form" hidden', page)
+        self.assertIn('href="fix.html"', (out / "index.html").read_text())
+        self.assertNotIn("@", page)   # no address sits in the page source
+
+    def test_gate_script_edits_only_the_home_block_and_undoes_cleanly(self):
+        import subprocess
+        script = (ROOT / "ops" / "droplet" / "enable-gate.sh").read_text()
+        code = script.split("<<'PY'\n", 1)[1].split("\nPY\n", 1)[0]
+        original = "watch.jrflab.dev {\n\trespond ok\n}\n\n" + (ROOT / "ops" / "droplet" / "Caddyfile.home").read_text()
+        caddy = self.tmp / "Caddyfile"
+        caddy.write_text(original)
+
+        def run(mode, directive="basic_auth", digest="$2a$14$abc"):
+            subprocess.run([sys.executable, "-c", code, str(caddy), mode], check=True,
+                           env={"HASH": digest, "DIRECTIVE": directive, "PATH": ""})
+        run("on")
+        run("on", digest="$2a$14$new")
+        text = caddy.read_text()
+        self.assertEqual(text.count("@gated not path"), 1)
+        self.assertIn("$2a$14$new", text)
+        self.assertNotIn("$2a$14$abc", text)
+        self.assertTrue(text.startswith("watch.jrflab.dev {\n\trespond ok\n}\n"))
+        self.assertLess(text.index("@gated"), text.index("handle_path /status"))
+        for kept in ("/manifest.json", "/sw.js", "/pwa/*"):
+            self.assertIn(kept, text.split("@gated not path", 1)[1].split("\n", 1)[0])
+        self.assertNotIn("/push/help", text.split("@gated not path", 1)[1].split("\n", 1)[0])
+        run("off")
+        self.assertEqual(caddy.read_text(), original)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -168,7 +168,7 @@ def slug(text):
 
 
 def masthead(home=True):
-    links = ('<a href="alerts.html">Alerts</a><a href="help.html">Help and setup</a><a href="#changes">What changed</a>' if home
+    links = ('<a href="fix.html">Not working?</a><a href="alerts.html">Alerts</a><a href="help.html">Help and setup</a><a href="#changes">What changed</a>' if home
              else '<a href="./">Back to Home</a>')
     return f"""<header class="mast"><div class="mast-inner">
 <a class="wordmark" href="./">jrflab home<b>.</b></a>
@@ -235,6 +235,47 @@ def app_icon_html(service):
     return f'<span class="app-icon app-icon-lg app-mono mono-{slug(service["category"])}" aria-hidden="true">{esc(service["monogram"])}</span>'
 
 
+def trouble_steps_for(service, entry, helpdoc):
+    return [helpdoc["app_trouble"][service["access"]], *helpdoc["app_trouble"]["common"], *(entry.get("extra_trouble") or [])]
+
+
+def fix_body(services, apps, helpdoc):
+    """Something not working? Pick the app, see its status and steps, then tell the admin."""
+    mail = helpdoc["contact_mail"]
+    picks = "".join(
+        f'<label class="check"><input type="radio" name="app" value="{esc(s["id"])}"> {esc(s["name"])}</label>' for s in services)
+    sections = "".join(
+        f'<section class="fix-app" data-fix="{esc(s["id"])}" hidden><h2>{esc(s["name"])}</h2>'
+        f'<p class="status" data-status="{esc(s["id"])}" data-state="unknown"><span class="shape" aria-hidden="true"></span><span class="word">Can\'t check</span></p>'
+        f'<p class="hint" data-hint="{esc(s["id"])}">Status is unavailable. Try it.</p>'
+        f'<p class="fix-down" hidden>The checker already sees this as not working, so the admin has been told. You can still add details below.</p>'
+        f'<h3>Try these first</h3><ol>{"".join(f"<li>{esc(x)}</li>" for x in trouble_steps_for(s, apps.get(s["id"]) or {}, helpdoc))}</ol>'
+        f'<p><a href="app-{esc(s["id"])}.html">All about {esc(s["name"])}</a></p></section>'
+        for s in services)
+    kinds = "".join(
+        f'<label class="check"><input type="radio" name="kind" value="{k}"{" checked" if k == "wont_open" else ""}> {label}</label>'
+        for k, label in (("wont_open", "It will not open"), ("sign_in", "It will not let me sign in"),
+                         ("slow", "It is slow or keeps stopping"), ("other", "Something else")))
+    return f"""{masthead(home=False)}
+<main class="sheet fix-page">
+<h1>Something not working?</h1>
+<p>Pick the app. You will see whether it is up right now and what to try, then you can tell the admin.</p>
+<fieldset><legend>Which app</legend><div class="app-picks">{picks}</div></fieldset>
+{sections}
+<form id="fix-form" hidden>
+<fieldset><legend>What is happening</legend>{kinds}</fieldset>
+<div><label for="fix-message">Details (optional, up to 300 characters)</label>
+<textarea id="fix-message" name="message" maxlength="300" rows="3"></textarea></div>
+<div><label for="fix-name">Your first name (optional)</label>
+<input id="fix-name" name="name" type="text" maxlength="30" autocomplete="off"></div>
+<p class="small">Do not type passwords or other private details. The message goes only to the admin.</p>
+<p class="buttons"><button class="btn btn-primary" type="submit" id="fix-send">Tell the admin</button></p>
+</form>
+<p id="fix-note" class="alerts-note" role="status" aria-live="polite"></p>
+<p id="fix-mail" class="small" hidden>{mail_span(mail, "Email the admin instead", "Problem with the home page", "App:\nWhat I saw:\n", stamp=True)}</p>
+</main>"""
+
+
 def app_body(service, entry, helpdoc):
     """One page per app: what it is, two ways in, what to do when it fails."""
     name, mail = service["name"], helpdoc["contact_mail"]
@@ -266,8 +307,7 @@ def app_body(service, entry, helpdoc):
     request_body = f"I would like access to {name}.\nThe email address to use:\n"
     report_body = (f"App: {name}\nWhat I was trying to do:\nWhat I saw:\nDevice:\n"
                    "On home Wi-Fi or away:\n")
-    trouble_steps = [helpdoc["app_trouble"][service["access"]], *helpdoc["app_trouble"]["common"],
-                     *(entry.get("extra_trouble") or [])]
+    trouble_steps = trouble_steps_for(service, entry, helpdoc)
     trouble = "".join(f"<li>{esc(x)}</li>" for x in trouble_steps)
     return f"""{masthead(home=False)}
 <main class="sheet app-page">
@@ -291,7 +331,7 @@ def app_body(service, entry, helpdoc):
 <p>{mail_span(mail, f"Email the admin to ask for access to {name}", f"Access request: {name}", request_body)}</p>
 </div></details></section>
 <section><h2>If it is not working</h2><ol>{trouble}</ol>
-<p>Still stuck? {mail_span(mail, "Email the admin about this problem", f"Problem with {name}", report_body, stamp=True)}.</p></section>
+<p>Still stuck? <a href="fix.html?app={esc(service["id"])}">Tell the admin</a> or {mail_span(mail, "email the admin about this problem", f"Problem with {name}", report_body, stamp=True)}.</p></section>
 </main>"""
 
 
@@ -373,6 +413,8 @@ def build_home(catalogue, changelog, helpdoc, out, show_all, today, apps_doc=Non
             page(s["name"], app_body(s, apps.get(s["id"]) or {}, helpdoc), '<script type="module" src="js/app.js"></script>\n'),
             encoding="utf-8")
     (out / "help.html").write_text(page("Help and setup", body, '<script type="module" src="js/help.js"></script>\n'), encoding="utf-8")
+    (out / "fix.html").write_text(
+        page("Something not working?", fix_body(services, apps, helpdoc), '<script type="module" src="js/fix.js"></script>\n'), encoding="utf-8")
     (out / "alerts.html").write_text(
         page("Alerts", alerts_body(services), '<script type="module" src="js/alerts.js"></script>\n'), encoding="utf-8")
     listed = [{"id": s["id"], "name": s["name"], "page": f"app-{s['id']}.html"} for s in services]

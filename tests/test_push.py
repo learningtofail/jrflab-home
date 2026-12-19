@@ -270,7 +270,7 @@ class ApiTest(Fixture):
         self.add("https://fcm.googleapis.com/fcm/send/one", label="Hall tablet")
         saved = json.loads((self.state / "subscriptions.json").read_text())
         (entry,) = saved["subs"].values()
-        self.assertEqual(set(entry), {"endpoint", "p256dh", "auth", "prefs", "created", "held"})
+        self.assertEqual(set(entry), {"endpoint", "p256dh", "auth", "prefs", "created", "held", "admin"})
         self.assertEqual(entry["prefs"]["label"], "Hall tablet")
         self.assertEqual(oct((self.state / "subscriptions.json").stat().st_mode & 0o777), oct(0o600))
 
@@ -443,6 +443,74 @@ class NotifyTest(Fixture):
         self.run_notify(NOW + dt.timedelta(minutes=5))
         left = sorted(s["endpoint"].rsplit("/", 1)[1] for s in self.store.read()["subs"].values())
         self.assertEqual(left, ["fine", "flaky"])
+
+
+class HelpTest(Fixture):
+    GOOD = {"app": "jellyfin", "kind": "wont_open", "message": "Spins forever", "name": "Sam"}
+
+    def make_admin(self, endpoint=ENDPOINT):
+        ident = self.add(endpoint)
+        with self.store.transaction() as data:
+            data["subs"][push.sub_id(endpoint)]["admin"] = True
+        return ident
+
+    def test_help_is_pushed_to_admin_devices_only_and_stored(self):
+        self.make_admin("https://fcm.googleapis.com/fcm/send/admin1")
+        self.add("https://fcm.googleapis.com/fcm/send/family1")
+        status, doc = self.post("/push/help", self.GOOD)
+        self.assertEqual((status, doc["delivered"]), (200, 1))
+        self.assertEqual([s[0] for s in self.sent], ["https://fcm.googleapis.com/fcm/send/admin1"])
+        message = self.sent[0][1]
+        self.assertEqual(message["title"], "Help with Jellyfin")
+        self.assertIn("Sam", message["body"])
+        self.assertIn("Spins forever", message["body"])
+        line = json.loads((self.state / "inbox.jsonl").read_text().splitlines()[0])
+        self.assertEqual((line["app"], line["kind"], line["name"]), ("jellyfin", "wont_open", "Sam"))
+        self.assertEqual(oct((self.state / "inbox.jsonl").stat().st_mode & 0o777), "0o600")
+
+    def test_help_with_no_admin_device_is_saved_and_says_so(self):
+        status, doc = self.post("/push/help", self.GOOD)
+        self.assertEqual((status, doc["delivered"]), (200, 0))
+        self.assertEqual(len((self.state / "inbox.jsonl").read_text().splitlines()), 1)
+
+    def test_help_validation(self):
+        for bad in ({**self.GOOD, "app": "nope"}, {**self.GOOD, "kind": "nope"}, {**self.GOOD, "message": "x" * 301},
+                    {**self.GOOD, "name": "<script>"}, {**self.GOOD, "message": 5}):
+            self.assertEqual(self.post("/push/help", bad)[0], 400, bad)
+        self.assertFalse((self.state / "inbox.jsonl").exists())
+
+    def test_help_is_rate_limited_per_address_and_per_day(self):
+        for _ in range(3):
+            self.assertEqual(self.post("/push/help", self.GOOD)[0], 200)
+        self.assertEqual(self.post("/push/help", self.GOOD)[0], 429)
+        self.clock[0] += 3601
+        self.assertEqual(self.post("/push/help", self.GOOD)[0], 200)
+        for n in range(40):
+            self.post("/push/help", self.GOOD, ip=f"10.0.0.{n}")
+        self.assertEqual(self.post("/push/help", self.GOOD, ip="10.9.9.9")[0], 429)
+        self.assertLessEqual(len((self.state / "inbox.jsonl").read_text().splitlines()), push.HELP_PER_DAY + 4)
+
+    def test_expired_admin_device_is_removed(self):
+        self.make_admin()
+        self.fail[ENDPOINT] = push.Gone("410")
+        self.assertEqual(self.post("/push/help", self.GOOD)[1]["delivered"], 0)
+        self.assertEqual(self.store.read()["subs"], {})
+
+    def test_resubscribing_keeps_the_admin_flag_and_admin_command_toggles_it(self):
+        self.make_admin()
+        self.add(ENDPOINT)
+        sid = push.sub_id(ENDPOINT)
+        self.assertTrue(self.store.read()["subs"][sid]["admin"])
+        old = push.STATE
+        push.STATE = self.state
+        try:
+            self.assertEqual(push.main(["admin", sid, "off"]), 0)
+            self.assertFalse(self.store.read()["subs"][sid]["admin"])
+            self.assertEqual(push.main(["admin", sid]), 0)
+            self.assertTrue(self.store.read()["subs"][sid]["admin"])
+            self.assertEqual(push.main(["admin", "nosuchid"]), 1)
+        finally:
+            push.STATE = old
 
 
 class ServerTest(Fixture):

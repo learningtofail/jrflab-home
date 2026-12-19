@@ -6,6 +6,8 @@
     home-push genkey       create the VAPID key pair if it does not exist
     home-push list         show subscriptions (admin; endpoints are never printed)
     home-push remove ID    delete one subscription (ID from `list`)
+    home-push admin ID [off]  mark a subscription as the admin's: it also gets "Tell the admin" messages
+    home-push inbox [N]    show the last N help messages (default 20)
 
 Nothing is sent to anyone who has not turned alerts on from the Alerts page on their own device. Each device picks
 which statuses alert it (down, having problems, back up), which services, and optional quiet hours.
@@ -16,7 +18,7 @@ is implemented here, so there is no pip package on the host.
 Secrets and data:
   /etc/dvara-push/vapid-private.pem  the push signing key (never leaves the droplet)
   /etc/dvara-push/code               the code the admin gives people so they can turn alerts on
-  /var/lib/dvara-push/               subscriptions.json (push addresses: treat as secret), state.json
+  /var/lib/dvara-push/               subscriptions.json (push addresses: treat as secret), state.json, inbox.jsonl (help messages)
 """
 import base64
 import contextlib
@@ -68,6 +70,10 @@ TEST_GAP = 20           # seconds between test notifications for one device
 RATE_PER_MINUTE = 60
 BAD_CODE_LIMIT = 5      # wrong codes per address in BAD_CODE_WINDOW seconds
 BAD_CODE_WINDOW = 600
+HELP_KINDS = {"wont_open": "Won't open", "sign_in": "Sign-in problem", "slow": "Slow or stops", "other": "Something else"}
+HELP_MAX = 300          # characters in a help message
+HELP_PER_IP = 3         # help messages per address per hour
+HELP_PER_DAY = 30       # help messages in total per day, so nobody can flood the admin's phone
 
 
 class Invalid(ValueError):
@@ -310,6 +316,7 @@ class Api:
         self.sender, self.services, self.clock = sender, services, clock
         self.lock = threading.Lock()
         self.hits, self.misses, self.tests = {}, {}, {}
+        self.helps, self.help_day = {}, []
 
     # -- rate limits (in memory; a restart resets them, which is fine for a family site)
     def _busy(self, ip):
@@ -344,7 +351,7 @@ class Api:
         if method == "GET" and path == "/push/key":
             return 200, {"key": b64e(point_bytes(self.key.public_key()))}
         routes = {"/push/subscribe": self.subscribe, "/push/prefs": self.prefs, "/push/update": self.update,
-                  "/push/test": self.test, "/push/unsubscribe": self.unsubscribe}
+                  "/push/test": self.test, "/push/unsubscribe": self.unsubscribe, "/push/help": self.help}
         if path not in routes:
             return 404, {"error": "Not found."}
         if method != "POST":
@@ -387,7 +394,8 @@ class Api:
             if sid not in data["subs"] and len(data["subs"]) >= MAX_SUBSCRIPTIONS:
                 return 409, {"error": "Alerts are full. Ask the admin."}
             created = data["subs"].get(sid, {}).get("created") or dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
-            data["subs"][sid] = {**sub, "prefs": prefs, "created": created, "held": False}
+            admin = bool(data["subs"].get(sid, {}).get("admin"))
+            data["subs"][sid] = {**sub, "prefs": prefs, "created": created, "held": False, "admin": admin}
         return 200, {"ok": True, "prefs": prefs}
 
     def prefs(self, doc, ip):
@@ -424,6 +432,59 @@ class Api:
         except DeliveryError as error:
             return 502, {"error": f"The test could not be delivered ({error})."}
         return 200, {"ok": True}
+
+    def help(self, doc, ip):
+        """A person tells the admin about a problem. Stored for the admin and pushed to the admin's devices."""
+        names = self.services()
+        app, kind = doc.get("app"), doc.get("kind")
+        if app not in names:
+            raise Invalid("Choose which app has the problem.")
+        if kind not in HELP_KINDS:
+            raise Invalid("Choose what is happening.")
+        message, who = doc.get("message", ""), doc.get("name", "")
+        if not isinstance(message, str) or not isinstance(who, str):
+            raise Invalid("That message was not understood.")
+        message, who = " ".join(message.split()), who.strip()
+        if len(message) > HELP_MAX:
+            raise Invalid(f"Keep the message under {HELP_MAX} characters.")
+        if not LABEL.fullmatch(who):
+            raise Invalid("Use letters, numbers and simple punctuation in your name, up to 30 characters.")
+        now = self.clock()
+        with self.lock:
+            mine = [t for t in self.helps.get(ip, []) if now - t < 3600]
+            day = [t for t in self.help_day if now - t < 86400]
+            if len(mine) >= HELP_PER_IP or len(day) >= HELP_PER_DAY:
+                self.helps[ip], self.help_day = mine, day
+                return 429, {"error": "Too many messages just now. Email the admin instead."}
+            mine.append(now)
+            day.append(now)
+            self.helps[ip], self.help_day = mine, day
+        entry = {"when": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"), "app": app,
+                 "kind": kind, "name": who, "message": message}
+        self.store.folder.mkdir(parents=True, exist_ok=True)
+        with open(self.store.folder / ".lock", "a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            fd = os.open(self.store.folder / "inbox.jsonl", os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+            with os.fdopen(fd, "a", encoding="utf-8") as handle:
+                handle.write(json.dumps(entry) + "\n")
+        body = f"{HELP_KINDS[kind]}" + (f" ({who})" if who else "") + (f": {message[:120]}" if message else "")
+        payload = {"title": f"Help with {names[app]['name']}", "body": body, "tag": f"help-{app}", "url": "./"}
+        delivered, gone = 0, []
+        for sid, sub in self.store.read()["subs"].items():
+            if not sub.get("admin"):
+                continue
+            try:
+                self.sender(sub, payload, self.key)
+                delivered += 1
+            except Gone:
+                gone.append(sid)
+            except DeliveryError:
+                pass
+        if gone:
+            with self.store.transaction() as data:
+                for sid in gone:
+                    data["subs"].pop(sid, None)
+        return 200, {"ok": True, "delivered": delivered}
 
     def unsubscribe(self, doc, ip):
         with self.store.transaction() as data:
@@ -638,7 +699,8 @@ def describe(sub):
     quiet = prefs.get("quiet")
     services = "all" if prefs["services"] == "all" else ",".join(prefs["services"])
     hours = f"quiet {quiet['start']}-{quiet['end']} {quiet['tz']}" if quiet else "no quiet hours"
-    return f"{prefs.get('label') or '(no name)'} | {','.join(prefs['states'])} | {services} | {hours}"
+    role = "ADMIN | " if sub.get("admin") else ""
+    return f"{role}{prefs.get('label') or '(no name)'} | {','.join(prefs['states'])} | {services} | {hours}"
 
 
 def main(argv=None):
@@ -657,6 +719,28 @@ def main(argv=None):
         for sid, sub in sorted(subs.items(), key=lambda kv: kv[1].get("created", "")):
             print(f"{sid}  {sub.get('created', '')[:10]}  {describe(sub)}")
         print(f"{len(subs)} subscription(s)")
+    elif command == "admin" and len(argv) in (2, 3) and argv[-1] != "":
+        turn_off = len(argv) == 3 and argv[2] == "off"
+        if len(argv) == 3 and not turn_off:
+            print(__doc__, file=sys.stderr)
+            return 2
+        with Store(STATE).transaction() as data:
+            sub = data["subs"].get(argv[1])
+            if sub:
+                sub["admin"] = not turn_off
+        print(("admin set" if not turn_off else "admin cleared") if sub else "no such id")
+        return 0 if sub else 1
+    elif command == "inbox":
+        count = int(argv[1]) if len(argv) == 2 and argv[1].isdigit() else 20
+        try:
+            lines = (STATE / "inbox.jsonl").read_text(encoding="utf-8").splitlines()[-count:]
+        except OSError:
+            lines = []
+        for line in lines:
+            item = json.loads(line)
+            who = f" ({item['name']})" if item.get("name") else ""
+            print(f"{item['when'][:16].replace('T', ' ')}Z  {item['app']}  {HELP_KINDS.get(item['kind'], item['kind'])}{who}  {item['message']}")
+        print(f"{len(lines)} message(s)")
     elif command == "remove" and len(argv) == 2:
         with Store(STATE).transaction() as data:
             removed = data["subs"].pop(argv[1], None)

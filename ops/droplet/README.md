@@ -74,6 +74,23 @@ Day to day: `sudo home-push list` shows each device's name, statuses, services a
 
 iPhone and iPad: alerts work only from the page added to the Home Screen (iOS 16.4 or later). If Apple rejects the signing contact, set `Environment=HOME_PUSH_SUBJECT=mailto:...` in `dvara-push.service` and `dvara-push-notify.service` to an alias address.
 
+## Tell the admin (help messages)
+
+`fix.html` ("Not working?") shows an app's live status and steps, then lets a person send a short message. It lands in `/var/lib/dvara-push/inbox.jsonl` (mode 600) and is pushed to devices marked as the admin's. After you turn alerts on from your own phone:
+
+    sudo home-push list                # find your phone's ID (the line with your device name)
+    sudo home-push admin ID            # mark it; `admin ID off` clears it
+    sudo home-push inbox               # read the last 20 messages
+
+Limits: 300 characters, 3 messages per address per hour, 30 per day in total. If no admin device is marked, the page says the message was saved and shows the email link instead.
+
+## Family password
+
+    sudo sh ops/droplet/enable-gate.sh          set or change it (typed twice on the droplet, hidden)
+    sudo sh ops/droplet/enable-gate.sh --off    remove it
+
+One shared login: user name `family` plus the password. Only the hash goes in the Caddyfile (backed up first, validated, restored if Caddy refuses it). Left open on purpose: `manifest.json`, `sw.js`, `pwa/` (a browser fetches them without the password, so the page could not be installed otherwise), and the alerts calls that have their own code. Everything else, including the status files and "Tell the admin", needs the password. After enabling it, each phone signs in once; an installed app may ask again after the browser forgets the login. To change the password, run the script again.
+
 ## Push key (health checker to droplet)
 
 On the health checker host, one time:

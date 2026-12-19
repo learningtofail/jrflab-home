@@ -83,4 +83,5 @@ sleep 3
 systemctl --no-pager --lines=3 status dvara-push.service || true
 echo "--- check"
 curl -s https://home.jrflab.dev/push/key | head -c 120; echo
+echo "After you turn alerts on from your own phone, mark it as the admin's: sudo home-push list, then sudo home-push admin ID (it then also gets Tell the admin messages)."
 echo "A line with a long \"key\" value above means alerts are ready. Next, open https://home.jrflab.dev/alerts.html on a phone."
