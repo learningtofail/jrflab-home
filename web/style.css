@@ -404,3 +404,5 @@ li { overflow-wrap:anywhere; }
 .login-page input[type="password"] { font:inherit; color:var(--ink); background:var(--surface); border:1px solid var(--line-strong); border-radius:0.5rem; padding:0.6rem 0.75rem; min-height:2.75rem; width:100%; box-sizing:border-box; margin-top:0.25rem; }
 .login-page input:focus-visible, .login-page button:focus-visible { outline:3px solid var(--focus); outline-offset:2px; }
 .login-page .buttons { margin:0; }
+
+.fix-page .pick-apps, .alerts-page .pick-apps { display: block; font-size: 0.875em; opacity: 0.8; }

@@ -240,15 +240,36 @@ def pick_label(service, apps):
     return f'{esc(short)} <span class="pick-name">({name})</span>' if short else name
 
 
+def client_names(service, apps):
+    """Other apps people may use to reach this service, as listed on its page (the service's own name excluded)."""
+    own = service["name"].lower()
+    names = [a["name"] for a in (apps.get(service["id"]) or {}).get("apps") or []]
+    return [n for n in names if n.lower() != own]
+
+
+def pick_apps(service, apps):
+    names = client_names(service, apps)
+    return f'<span class="pick-apps">Also through: {esc(", ".join(names))}</span>' if names else ""
+
+
+def fix_clients_note(service, apps):
+    names = client_names(service, apps)
+    if not names:
+        return ""
+    return (f'<p class="hint">Using an app such as {esc(", ".join(names))}? The steps below still apply: it talks to the same server, '
+            f'so "down" here means the app will not work either. If the status is up, check the server address and your sign-in in the app\'s settings.</p>')
+
+
 def fix_body(services, apps, helpdoc):
     """Something not working? Pick the app, see its status and steps, then tell the admin."""
     picks = "".join(
-        f'<label class="check"><input type="radio" name="app" value="{esc(s["id"])}"><span>{pick_label(s, apps)}</span></label>' for s in services)
+        f'<label class="check"><input type="radio" name="app" value="{esc(s["id"])}"><span>{pick_label(s, apps)}{pick_apps(s, apps)}</span></label>' for s in services)
     sections = "".join(
         f'<section class="fix-app" data-fix="{esc(s["id"])}" hidden><h2>{pick_label(s, apps)}</h2>'
         f'<p class="status" data-status="{esc(s["id"])}" data-state="unknown"><span class="shape" aria-hidden="true"></span><span class="word">Can\'t check</span></p>'
         f'<p class="hint" data-hint="{esc(s["id"])}">Status is unavailable. Try it.</p>'
         f'<p class="fix-down" hidden>The checker already sees this as not working, so the admin has been told. You can still add details below.</p>'
+        f'{fix_clients_note(s, apps)}'
         f'<h3>Try these first</h3><ol>{"".join(f"<li>{esc(x)}</li>" for x in trouble_steps_for(s, apps.get(s["id"]) or {}, helpdoc))}</ol>'
         f'<p><a href="app-{esc(s["id"])}.html">All about {esc(s["name"])}</a></p></section>'
         for s in services)
@@ -352,7 +373,7 @@ def login_body():
 
 def alerts_body(services, apps):
     boxes = "".join(
-        f'<label class="check"><input type="checkbox" name="service" value="{esc(s["id"])}"><span>{pick_label(s, apps)}</span></label>'
+        f'<label class="check"><input type="checkbox" name="service" value="{esc(s["id"])}"><span>{pick_label(s, apps)}{pick_apps(s, apps)}</span></label>'
         for s in services)
     return f"""{masthead(home=False)}
 <main class="sheet alerts-page">
