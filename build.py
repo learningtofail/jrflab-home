@@ -435,8 +435,9 @@ def media_body():
     return f"""{masthead(home=False)}
 <main class="sheet media-page">
 <h1>Downloads</h1>
-<p>What the TV, movie and music apps are fetching for the house right now, and how much each one is keeping up to date. This page only shows;
-to ask for something new, use the request app on the home page.</p>
+<p>What the TV, movie and music apps are fetching for the house right now, and how much each one is keeping up to date. This page only shows.
+To ask for a movie or a show, use <strong>Moonfin</strong> on your phone or TV, or open <a href="app-seerr.html">Seerr</a>. For music, use Report a problem and say what you would like; the admin adds it.</p>
+<p><a class="btn btn-primary" href="app-seerr.html">Ask for a movie or show</a> <a class="btn" href="fix.html">Ask for music</a></p>
 <noscript><p>This page needs scripts turned on.</p></noscript>
 <p id="media-note" class="alerts-note" role="status" aria-live="polite">Loading.</p>
 <div id="media-root"></div>
