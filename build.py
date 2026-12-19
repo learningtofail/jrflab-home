@@ -241,7 +241,6 @@ def trouble_steps_for(service, entry, helpdoc):
 
 def fix_body(services, apps, helpdoc):
     """Something not working? Pick the app, see its status and steps, then tell the admin."""
-    mail = helpdoc["contact_mail"]
     picks = "".join(
         f'<label class="check"><input type="radio" name="app" value="{esc(s["id"])}"> {esc(s["name"])}</label>' for s in services)
     sections = "".join(
@@ -272,7 +271,6 @@ def fix_body(services, apps, helpdoc):
 <p class="buttons"><button class="btn btn-primary" type="submit" id="fix-send">Tell the admin</button></p>
 </form>
 <p id="fix-note" class="alerts-note" role="status" aria-live="polite"></p>
-<p id="fix-mail" class="small" hidden>{mail_span(mail, "Email the admin instead", "Problem with the home page", "App:\nWhat I saw:\n", stamp=True)}</p>
 </main>"""
 
 
@@ -305,8 +303,6 @@ def app_body(service, entry, helpdoc):
     shots_html = f'<section class="shots"><h2>What it looks like</h2><div class="shot-row">{shots}</div></section>' if shots else ""
 
     request_body = f"I would like access to {name}.\nThe email address to use:\n"
-    report_body = (f"App: {name}\nWhat I was trying to do:\nWhat I saw:\nDevice:\n"
-                   "On home Wi-Fi or away:\n")
     trouble_steps = trouble_steps_for(service, entry, helpdoc)
     trouble = "".join(f"<li>{esc(x)}</li>" for x in trouble_steps)
     return f"""{masthead(home=False)}
@@ -331,7 +327,7 @@ def app_body(service, entry, helpdoc):
 <p>{mail_span(mail, f"Email the admin to ask for access to {name}", f"Access request: {name}", request_body)}</p>
 </div></details></section>
 <section><h2>If it is not working</h2><ol>{trouble}</ol>
-<p>Still stuck? <a href="fix.html?app={esc(service["id"])}">Tell the admin</a> or {mail_span(mail, "email the admin about this problem", f"Problem with {name}", report_body, stamp=True)}.</p></section>
+<p>Still stuck? <a href="fix.html?app={esc(service["id"])}">Tell the admin</a>.</p></section>
 </main>"""
 
 

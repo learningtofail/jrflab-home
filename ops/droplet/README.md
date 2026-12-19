@@ -82,7 +82,7 @@ iPhone and iPad: alerts work only from the page added to the Home Screen (iOS 16
     sudo home-push admin ID            # mark it; `admin ID off` clears it
     sudo home-push inbox               # read the last 20 messages
 
-Limits: 300 characters, 3 messages per address per hour, 30 per day in total. If no admin device is marked, the page says the message was saved and shows the email link instead.
+Limits: 300 characters, 3 messages per address per hour, 30 per day in total. If no admin device is marked, the page says the message will be seen next time the admin checks (`home-push inbox`). There is no email fallback.
 
 ## Family password
 

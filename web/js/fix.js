@@ -1,22 +1,17 @@
 // "Something not working?": show the app's live status and the steps to try, then tell the admin.
 // The message goes to /push/help on this site; nothing is stored in the page.
 import { startStatus, stateOf } from "./status.js";
-import { wireMail } from "./mail.js";
-
-wireMail();
 startStatus();
 
 const form = document.getElementById("fix-form");
 const note = document.getElementById("fix-note");
 const send = document.getElementById("fix-send");
-const mailRow = document.getElementById("fix-mail");
 const say = (text, kind = "info") => { note.textContent = text; note.dataset.kind = kind; };
 
 function show(id) {
   for (const section of document.querySelectorAll("[data-fix]")) section.hidden = section.dataset.fix !== id;
   form.hidden = false;
   note.textContent = "";
-  mailRow.hidden = true;
   refreshDown();
 }
 
@@ -48,13 +43,12 @@ form.addEventListener("submit", async (event) => {
     });
     let doc = {};
     try { doc = await reply.json(); } catch { /* handled below */ }
-    if (!reply.ok) throw new Error(doc.error || "That did not go through. Email the admin instead.");
+    if (!reply.ok) throw new Error(doc.error || "That did not go through. Try again in a few minutes.");
     form.elements.message.value = "";
     if (doc.delivered > 0) say("Sent. The admin has been told.", "ok");
-    else { say("Saved for the admin, but their phone is not set up to be alerted yet. Please also email.", "info"); mailRow.hidden = false; }
+    else say("Sent. The admin will see it the next time they check.", "ok");
   } catch (error) {
-    say(error.message || "Cannot reach the home server. Email the admin instead.", "error");
-    mailRow.hidden = false;
+    say(error.message || "Cannot reach the home server. Check your connection and try again.", "error");
   }
   send.disabled = false;
 });

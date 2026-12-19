@@ -455,7 +455,7 @@ class Api:
             day = [t for t in self.help_day if now - t < 86400]
             if len(mine) >= HELP_PER_IP or len(day) >= HELP_PER_DAY:
                 self.helps[ip], self.help_day = mine, day
-                return 429, {"error": "Too many messages just now. Email the admin instead."}
+                return 429, {"error": "Too many messages just now. Try again in an hour."}
             mine.append(now)
             day.append(now)
             self.helps[ip], self.help_day = mine, day

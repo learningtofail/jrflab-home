@@ -316,6 +316,11 @@ class BuildTest(unittest.TestCase):
         self.assertIn('id="fix-form" hidden', page)
         self.assertIn('href="fix.html"', (out / "index.html").read_text())
         self.assertNotIn("@", page)   # no address sits in the page source
+        self.assertNotIn("data-mail", page)   # problems go to the admin by notification, not by email
+        for sid in ("jellyfin", "seerr"):
+            app = (out / f"app-{sid}.html").read_text()
+            self.assertIn("Tell the admin", app)
+            self.assertNotIn("email the admin about this problem", app)
 
     def test_gate_script_edits_only_the_home_block_and_undoes_cleanly(self):
         import subprocess
