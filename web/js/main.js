@@ -53,7 +53,7 @@ function render(data) {
       h("section", { class: "dash", "aria-label": "Today", hidden: true }, grid),
       details(data),
       changes(data)),
-    h("footer", { class: "foot" }, h("p", null, h("a", { href: "fix.html" }, data.contact)))));
+    h("footer", { class: "foot" }, h("p", null, h("a", { href: "fix.html" }, data.contact))));
   startStatus();
   const jump = () => { if (location.hash) document.getElementById(decodeURIComponent(location.hash.slice(1)))?.scrollIntoView(); };
   jump();

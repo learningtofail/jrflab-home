@@ -61,7 +61,12 @@ function showDeviceStep() {
   document.querySelector(".login-page h1").textContent = "One more step";
   document.querySelector(".login-page > p").hidden = true;
   deviceForm.hidden = false;
-  deviceForm.elements.device.value = guessDevice();
+  // A returning device still has its note of who and which device: use it, else guess from the browser.
+  const note = document.cookie.split("; ").find((c) => c.startsWith("home_who="));
+  let before = [];
+  try { before = note ? decodeURIComponent(note.slice(9)).split("|") : []; } catch { before = []; }
+  deviceForm.elements.name.value = before[0] || "";
+  deviceForm.elements.device.value = before[1] || guessDevice();
   deviceForm.elements.name.focus();
 }
 

@@ -361,6 +361,28 @@ class BuildTest(unittest.TestCase):
         self.assertIn("auth/login", (out / "js" / "login.js").read_text())
         self.assertNotIn("localStorage", (out / "js" / "login.js").read_text())
 
+    def test_every_script_parses(self):
+        import shutil as sh, subprocess
+        if not sh.which("node"):
+            self.skipTest("node is not installed")
+        self.assertEqual(self.run_build(show_all=True), [])
+        site = self.tmp / "dist" / "home"
+        for script in sorted([*site.glob("*.js"), *(site / "js").glob("*.js")]):
+            done = subprocess.run(["node", "--check", str(script)], capture_output=True, text=True)
+            self.assertEqual(done.returncode, 0, f"{script.name}: {done.stderr}")
+
+    def test_changes_json_maps_changelog_entries_to_notice_kinds(self):
+        (self.content / "changelog.yaml").write_text(yaml.safe_dump({"entries": [
+            {"date": dt.date(2026, 12, 20), "service": "jellyfin", "type": "Changed", "what": "Updated.", "action": "Nothing"},
+            {"date": dt.date(2026, 12, 21), "service": "All", "type": "Planned maintenance", "what": "Off.", "action": "Nothing"},
+            {"date": dt.date(2026, 12, 22), "service": "navidrome", "type": "Fixed", "what": "Quiet fix.", "action": "Nothing", "notice": "none"},
+            {"date": dt.date(2026, 12, 23), "service": "kavita", "type": "Changed", "what": "Say so.", "action": "Nothing", "notice": "other"}]}))
+        self.assertEqual(self.run_build(show_all=True), [])
+        rows = json.loads((self.tmp / "dist" / "home" / "changes.json").read_text())["changes"]
+        self.assertEqual([(r["type"], r["notice"]) for r in rows],
+                         [("Changed", "software"), ("Planned maintenance", "service"), ("Changed", "other")])   # "none" is left out
+        self.assertEqual(len({r["id"] for r in rows}), 3)
+
     def test_service_worker_never_keeps_a_redirected_or_failed_response(self):
         self.assertEqual(self.run_build(show_all=True), [])
         worker = (self.tmp / "dist" / "home" / "sw.js").read_text()

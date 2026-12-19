@@ -90,7 +90,7 @@ Limits: 300 characters, 3 messages per address per hour, 30 per day in total. If
     sudo sh ops/droplet/enable-gate.sh --password   change the password only (signs everyone out)
     sudo sh ops/droplet/enable-gate.sh --off        turn it off
 
-People type one shared password into a normal form on the site (`login.html`), not a browser popup. The password is typed on the droplet terminal, hidden, and only a salted scrypt hash is stored (`/etc/dvara-push/gate-password`). The right password only opens a short second step, "Who is this?": the person types their first name and a name for the device (the page suggests one, such as Android phone). That step records the device in `/var/lib/dvara-push/devices.json` (name, device, date, never in a page or the repository), pushes "New device signed in" to the admin's devices, and then sets a signed cookie (`home_session`: Secure, HttpOnly, SameSite=Lax, 30 days) that carries the device id. The admin can list and cut off devices:
+People type one shared password into a normal form on the site (`login.html`), not a browser popup. The password is typed on the droplet terminal, hidden, and only a salted scrypt hash is stored (`/etc/dvara-push/gate-password`). The right password only opens a short second step, "Who is this?": the person types their first name and a name for the device (the page suggests one, such as Android phone). That step records the device in `/var/lib/dvara-push/devices.json` (name, device, date, never in a page or the repository), pushes "New device signed in" to the admin's devices, and then sets two cookies. `home_session` is the signed key (Secure, HttpOnly, SameSite=Lax) and carries the device id. `home_who` is a plain note of the name and device so the page can say who is signed in and fill the sign-in form again; it grants nothing. Both last 180 days and renew: each visit (once per browser session) asks `/auth/renew`, and a cookie that is at least a day old is replaced by a fresh 180-day one, so a device in regular use stays signed in and one unused for six months signs in again. A browser may cap cookie lifetime below this. The admin can list and cut off devices:
 
     sudo home-push devices            list name, device, date
     sudo home-push revoke ID          that device must sign in again
@@ -109,7 +109,9 @@ On the Get alerts page each device can also choose Service updates, Software upd
     sudo home-push announce software "Jellyfin updated" "New version installed. Nothing for you to do."
     sudo home-push announce other "Reminder" "Please update the phone apps."
 
-It reaches only the devices that chose that kind and prints how many. Devices in quiet hours are skipped, not held. Titles are cut at 80 characters and messages at 200. Nothing is sent automatically.
+It reaches only the devices that chose that kind and prints how many. Devices in quiet hours are skipped, not held. Titles are cut at 80 characters and messages at 200.
+
+Changelog entries are announced automatically. The site build writes `changes.json` from `content/changelog.yaml`, and the notifier (every minute) sends each entry once, on its date, to devices that chose its kind: New, Planned maintenance and Removed are Service updates; Changed and Fixed are Software updates. An entry can set `notice:` to `service`, `software`, `other` or `none`. A device in quiet hours gets it when quiet hours end. Entries older than a week, or dated before the device turned alerts on, are not sent, and the first run only records what already exists. The health checker does not feed this yet.
 
 ## Push key (health checker to droplet)
 

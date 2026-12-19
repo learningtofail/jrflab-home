@@ -325,7 +325,9 @@ def load_services(path=None):
 # ---------------------------------------------------------------- the family sign-in
 
 COOKIE = "home_session"
-SESSION_SECONDS = 30 * 86400
+SESSION_SECONDS = 180 * 86400     # sliding: each visit that is a day old renews it (see /auth/renew)
+RENEW_AFTER = 86400                # renew when the cookie is at least this old
+WHO_COOKIE = "home_who"
 PASSWORD_MIN = 10
 PASSWORD_MAX = 200
 SCRYPT = (2 ** 14, 8, 1)     # n, r, p: about 16 MiB and a tenth of a second per try
@@ -439,16 +441,28 @@ class Gate:
         expires = str(int(self.clock()) + SESSION_SECONDS)
         return f"{device_id}.{expires}.{self._sign(f'{device_id}.{expires}')}"
 
-    def valid(self, token):
+    def session(self, token):
+        """(device id, expiry time) for a good, unrevoked session cookie, else None."""
         if not self.enabled() or not isinstance(token, str) or token.count(".") != 2:
-            return False
+            return None
         device_id, expires, sig = token.split(".")
         if not DEVICE_ID.fullmatch(device_id) or not expires.isdigit() or int(expires) < self.clock():
-            return False
+            return None
         if not hmac.compare_digest(self._sign(f"{device_id}.{expires}"), sig):
-            return False
+            return None
         entry = self.devices().get(device_id)
-        return bool(entry) and not entry.get("revoked")
+        return (device_id, int(expires)) if entry and not entry.get("revoked") else None
+
+    def valid(self, token):
+        return self.session(token) is not None
+
+
+def session_cookies(gate, device_id, entry):
+    """The two cookies a device keeps: the signed session (HttpOnly) and a plain note of who and which device, which the
+    page reads to say who is signed in and to fill the sign-in form again. The note is not used to let anyone in."""
+    who = urllib.parse.quote(f"{entry.get('name', '')}|{entry.get('device', '')}", safe="")
+    flags = f"Max-Age={SESSION_SECONDS}; Path=/; Secure; SameSite=Lax"
+    return [f"{COOKIE}={gate.token(device_id)}; {flags}; HttpOnly", f"{WHO_COOKIE}={who}; {flags}"]
 
 
 def cookie_value(header, wanted=COOKIE):
@@ -560,15 +574,18 @@ class Api:
                 where = "/login.html" + (f"?next={urllib.parse.quote(back, safe='/?&=%')}" if back else "")
                 return 302, {}, {"Location": where}
             return 401, {"error": "Sign in first."}, {}
-        if path not in ("/auth/login", "/auth/logout", "/auth/device"):
+        if path not in ("/auth/login", "/auth/logout", "/auth/device", "/auth/renew"):
             return 404, {"error": "Not found."}, {}
         if method != "POST":
             return 405, {"error": "Use POST."}, {}
         if path == "/auth/logout":
             return 200, {"ok": True}, {"Set-Cookie": [f"{COOKIE}=; Max-Age=0; Path=/; Secure; HttpOnly; SameSite=Lax",
+                                                      f"{WHO_COOKIE}=; Max-Age=0; Path=/; Secure; SameSite=Lax",
                                                       f"{PENDING_COOKIE}=; Max-Age=0; Path=/auth; Secure; HttpOnly; SameSite=Lax"]}
         if path == "/auth/device":
             return self._device(body, ip, headers)
+        if path == "/auth/renew":
+            return self._renew(ip, headers)
         if self._busy(ip):
             return 429, {"error": "Too many tries. Wait a minute and try again."}, {}
         if self._locked_out(ip):
@@ -609,9 +626,20 @@ class Api:
             return 400, {"error": "Name this device, such as Maria's phone: up to 30 characters."}, {}
         device_id = self.gate.add_device(name, device)
         self._tell_admins({"title": "New device signed in", "body": f"{name}: {device}", "tag": "new-device", "url": "./"})
-        cookie = f"{COOKIE}={self.gate.token(device_id)}; Max-Age={SESSION_SECONDS}; Path=/; Secure; HttpOnly; SameSite=Lax"
         clear = f"{PENDING_COOKIE}=; Max-Age=0; Path=/auth; Secure; HttpOnly; SameSite=Lax"
-        return 200, {"ok": True}, {"Set-Cookie": [cookie, clear]}
+        return 200, {"ok": True}, {"Set-Cookie": [*session_cookies(self.gate, device_id, {"name": name, "device": device}), clear]}
+
+    def _renew(self, ip, headers):
+        """Keep a device signed in while it keeps visiting: a cookie at least a day old is replaced by a fresh 180-day one."""
+        if self._busy(ip):
+            return 429, {"error": "Too many tries. Wait a minute and try again."}, {}
+        found = self.gate.session(cookie_value(headers.get("Cookie")))
+        if not found:
+            return 401, {"error": "Sign in first."}, {}
+        device_id, expires = found
+        if expires - self.clock() > SESSION_SECONDS - RENEW_AFTER:
+            return 200, {"ok": True, "renewed": False}, {}
+        return 200, {"ok": True, "renewed": True}, {"Set-Cookie": session_cookies(self.gate, device_id, self.gate.devices()[device_id])}
 
     def _tell_admins(self, payload):
         """Push one notification to every device flagged admin. Returns how many it reached."""
@@ -984,6 +1012,81 @@ def announce(kind, title, body, store=None, sender=deliver, key=None, now=None):
     return sent, quiet_skipped, len(gone)
 
 
+NOTICE_FOR_TYPE = {"New": "service", "Planned maintenance": "service", "Removed": "service", "Changed": "software", "Fixed": "software"}
+CHANGE_WINDOW_DAYS = 7
+
+
+def read_changes(path=None):
+    """Entries from the site's changelog (changes.json, written by the site build), each with the notice kind it belongs to."""
+    path = Path(path) if path else SERVICES_FILE.parent / "changes.json"
+    try:
+        listed = json.loads(path.read_text(encoding="utf-8"))["changes"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return []
+    return [c for c in listed if isinstance(c, dict) and c.get("id") and c.get("date") and c.get("notice") in NOTICE_CHOICES]
+
+
+def notify_changes(now=None, sender=deliver, key=None, store=None, state_dir=None, changes_file=None):
+    """Tell opted-in devices about changelog entries. Each (entry, device) pair is sent once.
+    A device in quiet hours gets it when quiet hours end. Entries older than a week, or dated before the device
+    turned alerts on, are not sent. The first run only records what already exists, so nothing old is announced."""
+    now = now or dt.datetime.now(dt.timezone.utc)
+    store, state_dir = store or Store(STATE), Path(state_dir or STATE)
+    changes = read_changes(changes_file)
+    if not changes:
+        return "no changelog entries to announce"
+    names = load_services()
+    state_file = state_dir / "announced.json"
+    try:
+        done = json.loads(state_file.read_text(encoding="utf-8")).get("sent", {})
+        first_run = False
+    except (OSError, ValueError):
+        done, first_run = {}, True
+    today = now.date()
+    sent, gone = 0, []
+    for entry in changes:
+        try:
+            when = dt.date.fromisoformat(entry["date"])
+        except ValueError:
+            continue
+        if when > today:
+            continue
+        delivered = done.setdefault(entry["id"], [])
+        if first_run:
+            delivered.append("*")
+            continue
+        if "*" in delivered or (today - when).days > CHANGE_WINDOW_DAYS:
+            continue
+        service = names.get(entry.get("service"), {}).get("name") or ("Everything" if entry.get("service") in ("All", None) else entry["service"])
+        action = entry.get("action") or ""
+        body = str(entry.get("what", ""))[:160] + (f" {action}" if action and action.lower() != "nothing" else "")
+        payload = {"title": f"{entry.get('type', 'Update')}: {service}"[:80], "body": body[:200], "tag": f"notice-{entry['notice']}", "url": "./#changes"}
+        for sid, sub in store.read()["subs"].items():
+            prefs = sub.get("prefs") or {}
+            if sid in delivered or entry["notice"] not in (prefs.get("notices") or []) or in_quiet(prefs.get("quiet"), now):
+                continue
+            if (sub.get("created") or "")[:10] > entry["date"]:      # turned on after this happened
+                delivered.append(sid)
+                continue
+            try:
+                (sender)(sub, payload, key or load_key())
+                delivered.append(sid)
+                sent += 1
+            except Gone:
+                gone.append(sid)
+                delivered.append(sid)
+            except DeliveryError:
+                pass
+    for stale in [i for i in done if i not in {c["id"] for c in changes}]:
+        del done[stale]
+    write_json(state_file, {"sent": done, "updated": now.isoformat(timespec="seconds")})
+    if gone:
+        with store.transaction() as data:
+            for sid in gone:
+                data["subs"].pop(sid, None)
+    return f"{sent} changelog notice(s) sent" + (" (first run: existing entries recorded, none sent)" if first_run else "")
+
+
 def describe(sub):
     prefs = sub["prefs"]
     quiet = prefs.get("quiet")
@@ -1003,6 +1106,7 @@ def main(argv=None):
         return serve()
     elif command == "notify":
         print(notify(key=load_key()))
+        print(notify_changes(key=load_key()))
     elif command == "set-password":
         return set_password_cli()
     elif command == "genkey":

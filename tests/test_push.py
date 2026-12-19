@@ -8,6 +8,7 @@ import sys
 import tempfile
 import threading
 import unittest
+import urllib.parse
 from pathlib import Path
 
 from cryptography.hazmat.primitives import hashes
@@ -496,6 +497,72 @@ class NoticeTest(Fixture):
         self.assertIn("no status alerts", push.describe(sub))
 
 
+class ChangelogNoticeTest(NoticeTest):
+    DAY = dt.datetime(2026, 12, 20, 14, 0, tzinfo=dt.timezone.utc)
+
+    def setUp(self):
+        super().setUp()
+        self.changes = self.tmp / "changes.json"
+        self.state.mkdir(parents=True, exist_ok=True)
+
+    def write(self, *rows):
+        self.changes.write_text(json.dumps({"changes": list(rows)}))
+
+    def row(self, id, notice="software", date="2026-12-20", service="jellyfin", type="Changed", what="Jellyfin updated.", action="Nothing"):
+        return {"id": id, "date": date, "service": service, "type": type, "what": what, "action": action, "notice": notice}
+
+    def run_changes(self, now=None):
+        return push.notify_changes(now=now or self.DAY, sender=self.sender, key=self.key, store=self.store,
+                                   state_dir=self.state, changes_file=self.changes)
+
+    def test_first_run_records_old_entries_without_sending(self):
+        self.add_notices("https://fcm.googleapis.com/fcm/send/a", ["software"])
+        self.write(self.row("old1"))
+        self.assertIn("first run", self.run_changes())
+        self.assertEqual(self.sent, [])
+        self.run_changes()
+        self.assertEqual(self.sent, [])                      # still nothing: it was recorded as already announced
+
+    def test_a_new_entry_goes_once_to_devices_that_chose_its_kind(self):
+        self.add_notices("https://fcm.googleapis.com/fcm/send/a", ["software"])
+        self.add_notices("https://fcm.googleapis.com/fcm/send/b", ["service"])
+        self.write()
+        self.write(self.row("seed", date="2026-12-01"))
+        self.run_changes()                                   # first run seeds
+        self.write(self.row("seed", date="2026-12-01"), self.row("new1"), self.row("new2", notice="service", type="Planned maintenance", what="Off at night.", action="Nothing needed."))
+        self.assertIn("2 changelog", self.run_changes())
+        by_device = {s[0][-1]: s[1] for s in self.sent}
+        self.assertEqual(by_device["a"]["title"], "Changed: Jellyfin")
+        self.assertEqual(by_device["a"]["body"], "Jellyfin updated.")
+        self.assertIn("Nothing needed.", by_device["b"]["body"])
+        self.run_changes()
+        self.assertEqual(len(self.sent), 2)                  # never twice
+
+    def test_quiet_hours_delay_it_and_future_dates_wait(self):
+        quiet = {"start": "09:00", "end": "17:00", "tz": "UTC"}
+        self.add_notices("https://fcm.googleapis.com/fcm/send/a", ["software"], quiet=quiet)
+        self.write(self.row("seed", date="2026-12-01"))
+        self.run_changes()
+        self.write(self.row("seed", date="2026-12-01"), self.row("now1"), self.row("later", date="2026-12-25"))
+        self.run_changes()
+        self.assertEqual(self.sent, [])                      # 14:00 is inside quiet hours
+        self.run_changes(now=self.DAY.replace(hour=18))
+        self.assertEqual(len(self.sent), 1)                  # delivered once quiet hours end; the future one still waits
+        self.run_changes(now=self.DAY.replace(day=25, hour=18))
+        self.assertEqual(len(self.sent), 2)
+
+    def test_entries_older_than_a_week_or_before_the_device_joined_are_not_sent(self):
+        self.add_notices("https://fcm.googleapis.com/fcm/send/a", ["software"])
+        self.write(self.row("seed", date="2026-12-01"))
+        self.run_changes()
+        self.write(self.row("seed", date="2026-12-01"), self.row("stale", date="2026-12-05"), self.row("early", date="2020-01-01"))
+        self.run_changes()
+        self.assertEqual(self.sent, [])
+
+    def test_no_changes_file_is_harmless(self):
+        self.assertIn("no changelog", self.run_changes())
+
+
 class HelpTest(Fixture):
     GOOD = {"app": "jellyfin", "kind": "wont_open", "message": "Spins forever", "name": "Sam"}
 
@@ -635,7 +702,7 @@ class GateTest(Fixture):
         _, _, session = self.device(self.cookie_of(headers["Set-Cookie"]))
         for needed in ("HttpOnly", "Secure", "SameSite=Lax", "Path=/", f"Max-Age={push.SESSION_SECONDS}"):
             self.assertIn(needed, session["Set-Cookie"][0])
-        self.assertIn("Max-Age=0", session["Set-Cookie"][1])             # the pending cookie is cleared
+        self.assertIn("Max-Age=0", session["Set-Cookie"][-1])            # the pending cookie is cleared
 
     def test_device_step_needs_the_pending_cookie_and_valid_names(self):
         self.assertEqual(self.device(None)[0], 401)
@@ -688,6 +755,44 @@ class GateTest(Fixture):
         self.clock[0] += push.SESSION_SECONDS + 1
         self.assertEqual(self.check(cookie)[0], 302)
 
+    def test_the_device_keeps_a_plain_note_of_who_and_which_device(self):
+        status, doc, headers = self.login(self.PASSWORD)
+        _, _, out = self.device(self.cookie_of(headers["Set-Cookie"]), name="Maria", device="Maria's phone")
+        who = [c for c in out["Set-Cookie"] if c.startswith("home_who=")][0]
+        self.assertNotIn("HttpOnly", who)                  # the page reads it
+        self.assertIn(f"Max-Age={push.SESSION_SECONDS}", who)
+        value = who.split(";", 1)[0].split("=", 1)[1]
+        self.assertEqual(urllib.parse.unquote(value), "Maria|Maria's phone")
+        session = [c for c in out["Set-Cookie"] if c.startswith("home_session=")][0]
+        self.assertIn("HttpOnly", session)                 # the real key stays out of reach of page scripts
+
+    def test_sessions_last_six_months_and_renew_while_the_device_keeps_visiting(self):
+        self.assertEqual(push.SESSION_SECONDS, 180 * 86400)
+        cookie = self.sign_in()
+        renew = lambda c: self.api.auth("POST", "/auth/renew", b"", "1.2.3.4", {"Cookie": c})
+        status, doc, headers = renew(cookie)
+        self.assertEqual((status, doc["renewed"]), (200, False))        # brand new: nothing to do
+        self.clock[0] += 2 * 86400
+        status, doc, headers = renew(cookie)
+        self.assertTrue(doc["renewed"])
+        fresh = self.cookie_of(headers["Set-Cookie"])
+        self.assertTrue(any(c.startswith("home_who=") for c in headers["Set-Cookie"]))
+        self.clock[0] += 179 * 86400                                    # past the old cookie's 180 days
+        self.assertEqual(self.check(cookie)[0], 302)
+        self.assertEqual(self.check(fresh)[0], 200)                     # the renewed one is still good
+
+    def test_a_device_that_stays_away_past_the_limit_signs_in_again(self):
+        cookie = self.sign_in()
+        self.clock[0] += push.SESSION_SECONDS + 1
+        self.assertEqual(self.api.auth("POST", "/auth/renew", b"", "1.2.3.4", {"Cookie": cookie})[0], 401)
+
+    def test_renew_needs_a_live_session_and_refuses_revoked_devices(self):
+        self.assertEqual(self.api.auth("POST", "/auth/renew", b"", "1.2.3.4", {})[0], 401)
+        cookie = self.sign_in()
+        self.gate.revoke(next(iter(self.gate.devices())))
+        self.clock[0] += 2 * 86400
+        self.assertEqual(self.api.auth("POST", "/auth/renew", b"", "1.2.3.4", {"Cookie": cookie})[0], 401)
+
     def test_revoking_a_device_cuts_only_that_device_off(self):
         first = self.sign_in(device="Phone")
         second = self.sign_in(device="Laptop")
@@ -710,7 +815,7 @@ class GateTest(Fixture):
         self.assertEqual(self.check(f"theme=dark; {cookie}; x=1")[0], 200)
         status, _, headers = self.api.auth("POST", "/auth/logout", b"", "1.2.3.4", {})
         self.assertEqual(status, 200)
-        self.assertEqual(len(headers["Set-Cookie"]), 2)
+        self.assertEqual(len(headers["Set-Cookie"]), 3)
         self.assertTrue(all("Max-Age=0" in c for c in headers["Set-Cookie"]))
 
     def test_nothing_passes_when_the_sign_in_is_not_set_up(self):

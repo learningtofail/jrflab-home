@@ -6,4 +6,7 @@
 #   type: Planned maintenance  # New, Changed, Fixed, Planned maintenance, Removed
 #   what: Jellyfin will be off for about an hour in the evening.
 #   action: Nothing
+#   notice: software           # optional: service, software, other or none. Default: New, Planned maintenance and
+#                              # Removed are Service updates; Changed and Fixed are Software updates.
+#                              # Each entry is pushed once to devices that chose that kind, on the day it is dated.
 entries: []

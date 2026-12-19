@@ -18,6 +18,9 @@ ROOT = Path(__file__).resolve().parent
 # frame-ancestors only works as a header and is left out of the meta tag.
 CSP = "default-src 'self'; base-uri 'none'; form-action 'none'"
 TYPES = ("New", "Changed", "Fixed", "Planned maintenance", "Removed")
+# Which notice a changelog entry becomes on the Get alerts page. An entry may override it with `notice:` (or "none").
+NOTICE_FOR_TYPE = {"New": "service", "Planned maintenance": "service", "Removed": "service", "Changed": "software", "Fixed": "software"}
+NOTICES = ("service", "software", "other", "none")
 FIELDS = ("id", "name", "icon", "category", "monogram", "access", "published", "url",
           "description", "at_home", "away", "needs", "setup")
 ACCESS = ("Home or Tailscale", "Anywhere", "Home only")
@@ -82,6 +85,8 @@ def validate(catalogue, changelog):
             errors.append(f"{where}: unknown service {entry.get('service')}")
         if entry.get("type") not in TYPES:
             errors.append(f"{where}: type must be one of {', '.join(TYPES)}")
+        if entry.get("notice") is not None and entry.get("notice") not in NOTICES:
+            errors.append(f"{where}: notice must be one of {', '.join(NOTICES)}")
         for field in ("what", "action"):
             if not entry.get(field):
                 errors.append(f"{where}: missing {field}")
@@ -428,6 +433,19 @@ until you turn them on, and they only apply to the device you turn them on from.
 </main>"""
 
 
+def write_changes(out, changelog):
+    """changes.json: the changelog for the push service, which announces each entry once to devices that opted in."""
+    rows = []
+    for entry in sorted(changelog.get("entries") or [], key=lambda e: e["date"]):
+        notice = entry.get("notice") or NOTICE_FOR_TYPE[entry["type"]]
+        if notice == "none":
+            continue
+        key = f"{entry['date']}|{entry['service']}|{entry['type']}|{entry['what']}"
+        rows.append({"id": hashlib.sha256(key.encode()).hexdigest()[:16], "date": entry["date"].isoformat(), "service": entry["service"],
+                     "type": entry["type"], "what": entry["what"], "action": entry["action"], "notice": notice})
+    (out / "changes.json").write_text(json.dumps({"changes": rows}, indent=1) + "\n", encoding="utf-8")
+
+
 def build_home(catalogue, changelog, helpdoc, out, show_all, today, apps_doc=None):
     services = [s for s in catalogue["services"] if s["published"] or show_all]
     data = site_data(catalogue, changelog, helpdoc, services, today)
@@ -470,6 +488,7 @@ def build_home(catalogue, changelog, helpdoc, out, show_all, today, apps_doc=Non
         page("Family sign-in", login_body(), '<script type="module" src="js/login.js"></script>\n', pwa=False), encoding="utf-8")
     (out / "alerts.html").write_text(
         page("Alerts", alerts_body(services, apps), '<script type="module" src="js/alerts.js"></script>\n'), encoding="utf-8")
+    write_changes(out, changelog)
     listed = [{"id": s["id"], "name": s["name"], "page": f"app-{s['id']}.html"} for s in services]
     (out / "services.json").write_text(json.dumps({"services": listed}, indent=1) + "\n", encoding="utf-8")   # names for alert text
     for asset in ("style.css", "theme.js", "pwa.js", "signout.js"):
