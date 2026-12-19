@@ -1,5 +1,6 @@
 // The Alerts page: turn push alerts on or off for this device, and choose what they cover.
 // Server calls go to /push/* on this site. Nothing is stored in the page; the choices live on the home server.
+import { who } from "./who.js";
 const $ = (selector) => document.querySelector(selector);
 const form = $("#alerts-form");
 const note = $("#alerts-note");
@@ -166,7 +167,10 @@ async function start() {
     return say("Notifications are blocked for this site. Allow them in your browser settings, then reload this page.", "error");
   }
   const sub = await registration.pushManager.getSubscription();
-  if (!sub) return setSubscribed(false);
+  if (!sub) {
+    if (!form.elements.label.value) form.elements.label.value = who()?.device || "";   // the device name given at sign-in
+    return setSubscribed(false);
+  }
   try {
     fillPrefs((await api("push/prefs", identity(sub))).prefs);
     setSubscribed(true);

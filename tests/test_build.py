@@ -361,6 +361,19 @@ class BuildTest(unittest.TestCase):
         self.assertIn("auth/login", (out / "js" / "login.js").read_text())
         self.assertNotIn("localStorage", (out / "js" / "login.js").read_text())
 
+    def test_install_list_carries_platforms_for_the_visitors_own_device(self):
+        self.assertEqual(self.run_build(show_all=True), [])
+        page = (self.tmp / "dist" / "home" / "app-jellyfin.html").read_text()
+        self.assertIn('id="install-heading"', page)
+        self.assertRegex(page, r'data-platforms="android tv ios"')
+        self.assertIn("who.js", (self.tmp / "dist" / "home" / "js" / "app.js").read_text())
+
+    def test_unknown_platform_is_an_error(self):
+        doc = yaml.safe_load((self.content / "apps.yaml").read_text())
+        doc["jellyfin"]["apps"][0]["platforms"] = ["toaster"]
+        (self.content / "apps.yaml").write_text(yaml.safe_dump(doc))
+        self.assertTrue(any("unknown platform" in e for e in self.run_build(show_all=True)))
+
     def test_every_script_parses(self):
         import shutil as sh, subprocess
         if not sh.which("node"):

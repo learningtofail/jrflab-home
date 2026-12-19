@@ -572,6 +572,20 @@ class HelpTest(Fixture):
             data["subs"][push.sub_id(endpoint)]["admin"] = True
         return ident
 
+    def test_the_signed_in_device_is_named_to_the_admin(self):
+        self.make_admin()
+        self.sent.clear()
+        status, doc = self.post("/push/help", {**self.GOOD, "device": "Sam's phone"})
+        self.assertEqual(status, 200, doc)
+        self.assertIn("(Sam, on Sam's phone)", self.sent[0][1]["body"])
+        stored = json.loads((self.state / "inbox.jsonl").read_text().splitlines()[-1])
+        self.assertEqual(stored["device"], "Sam's phone")
+
+    def test_an_odd_device_note_is_dropped_not_refused(self):
+        status, doc = self.post("/push/help", {**self.GOOD, "device": "<script>" * 5})
+        self.assertEqual(status, 200, doc)
+        self.assertEqual(json.loads((self.state / "inbox.jsonl").read_text().splitlines()[-1])["device"], "")
+
     def test_help_is_pushed_to_admin_devices_only_and_stored(self):
         self.make_admin("https://fcm.googleapis.com/fcm/send/admin1")
         self.add("https://fcm.googleapis.com/fcm/send/family1")

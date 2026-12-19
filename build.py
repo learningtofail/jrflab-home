@@ -21,6 +21,7 @@ TYPES = ("New", "Changed", "Fixed", "Planned maintenance", "Removed")
 # Which notice a changelog entry becomes on the Get alerts page. An entry may override it with `notice:` (or "none").
 NOTICE_FOR_TYPE = {"New": "service", "Planned maintenance": "service", "Removed": "service", "Changed": "software", "Fixed": "software"}
 NOTICES = ("service", "software", "other", "none")
+PLATFORMS = ("android", "ios", "tv", "windows", "mac", "linux")
 FIELDS = ("id", "name", "icon", "category", "monogram", "access", "published", "url",
           "description", "at_home", "away", "needs", "setup")
 ACCESS = ("Home or Tailscale", "Anywhere", "Home only")
@@ -109,6 +110,9 @@ def validate_apps(apps, service_ids):
             for field in ("name", "where", "why", "store"):
                 if not str(app.get(field, "")).strip():
                     errors.append(f"apps.yaml {sid}: an app is missing {field}")
+            bad = [p for p in app.get("platforms") or [] if p not in PLATFORMS]
+            if bad:
+                errors.append(f"apps.yaml {sid} {app.get('name', '?')}: unknown platform {', '.join(map(str, bad))}")
             if not str(app.get("store", "")).startswith("https://"):
                 errors.append(f"apps.yaml {sid} {app.get('name', '?')}: store must start with https://")
         for feat in entry.get("features") or []:
@@ -312,14 +316,14 @@ def app_body(service, entry, helpdoc):
     listed = sorted(entry.get("apps") or [], key=lambda a: not a.get("pick"))
     recommended = ' <span class="tag">Recommended</span>'
     picks = "".join(
-        f'<li class="pick{" is-pick" if a.get("pick") else ""}"><h4>{esc(a["name"])}'
+        f'<li class="pick{" is-pick" if a.get("pick") else ""}" data-platforms="{esc(" ".join(a.get("platforms") or []))}"><h4>{esc(a["name"])}'
         f'{recommended if a.get("pick") else ""}</h4>'
         f'<p>{esc(a["where"])}</p>' + (f'<p>{esc(a["cost"])}</p>' if a.get("cost") else "")
         + f'<p>{esc(a["why"])}</p><p><a class="btn" href="{esc(a["store"])}" rel="noopener noreferrer">Get {esc(a["name"])}</a></p></li>'
         for a in listed)
     more = entry.get("more_apps")
     more_html = f'<p><a href="{esc(more["url"])}" rel="noopener noreferrer">{esc(more["label"])}</a></p>' if more else ""
-    apps_html = f'<h3>Install an app</h3><ul class="picks">{picks}</ul>{more_html}' if picks else ""
+    apps_html = f'<h3 id="install-heading">Install an app</h3><ul class="picks">{picks}</ul>{more_html}' if picks else ""
     steps = "".join(f"<li>{esc(x)}</li>" for x in service["setup"])
     features = "".join(f"<li><h3>{esc(f['title'])}</h3><p>{esc(f['text'])}</p></li>"
                        for f in entry.get("features") or [])

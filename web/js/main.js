@@ -4,6 +4,7 @@ import { launcher, details } from "./services.js";
 import { searchBox } from "./search.js";
 import { startStatus } from "./status.js";
 import { startToday } from "./today.js";
+import { who } from "./who.js";
 
 function greeting(now) {
   const hour = now.getHours();
@@ -18,7 +19,7 @@ function hero(data) {
   const date = h("p", { class: "hero-date" });
   const tick = () => {
     const now = new Date();
-    title.textContent = greeting(now);
+    title.textContent = who() ? `${greeting(now)}, ${who().name}` : greeting(now);
     date.textContent = now.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })
       + " · " + now.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
   };

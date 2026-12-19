@@ -735,8 +735,12 @@ class Api:
         if kind not in HELP_KINDS:
             raise Invalid("Choose what is happening.")
         message, who, contact = doc.get("message", ""), doc.get("name", ""), doc.get("contact", "")
-        if not isinstance(message, str) or not isinstance(who, str) or not isinstance(contact, str):
+        device = doc.get("device", "")
+        if not isinstance(message, str) or not isinstance(who, str) or not isinstance(contact, str) or not isinstance(device, str):
             raise Invalid("That message was not understood.")
+        device = " ".join(device.split())
+        if device and not DEVICE_LABEL.fullmatch(device):
+            device = ""                      # a note from the page, not something to refuse the message over
         message, who, contact = " ".join(message.split()), who.strip(), " ".join(contact.split())
         if len(contact) > CONTACT_MAX or not contact.isprintable():
             raise Invalid(f"Keep how to reach you under {CONTACT_MAX} characters.")
@@ -755,14 +759,14 @@ class Api:
             day.append(now)
             self.helps[ip], self.help_day = mine, day
         entry = {"when": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"), "app": app,
-                 "kind": kind, "name": who, "contact": contact, "message": message}
+                 "kind": kind, "name": who, "device": device, "contact": contact, "message": message}
         self.store.folder.mkdir(parents=True, exist_ok=True)
         with open(self.store.folder / ".lock", "a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             fd = os.open(self.store.folder / "inbox.jsonl", os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
             with os.fdopen(fd, "a", encoding="utf-8") as handle:
                 handle.write(json.dumps(entry) + "\n")
-        body = f"{HELP_KINDS[kind]}" + (f" ({who})" if who else "") + (f": {message[:120]}" if message else "") + (f" | Reach: {contact}" if contact else "")
+        body = f"{HELP_KINDS[kind]}" + (f" ({who}{', on ' + device if device else ''})" if who or device else "") + (f": {message[:120]}" if message else "") + (f" | Reach: {contact}" if contact else "")
         payload = {"title": f"Help with {names[app]['name']}", "body": body, "tag": f"help-{app}", "url": "./"}
         delivered = self._tell_admins(payload)
         return 200, {"ok": True, "delivered": delivered}
@@ -1135,7 +1139,7 @@ def main(argv=None):
             lines = []
         for line in lines:
             item = json.loads(line)
-            who = f" ({item['name']})" if item.get("name") else ""
+            who = f" ({item.get('name', '')}{', on ' + item['device'] if item.get('device') else ''})" if item.get("name") or item.get("device") else ""
             reach = f"  [reach: {item['contact']}]" if item.get("contact") else ""
             print(f"{item['when'][:16].replace('T', ' ')}Z  {item['app']}  {HELP_KINDS.get(item['kind'], item['kind'])}{who}  {item['message']}{reach}")
         print(f"{len(lines)} message(s)")

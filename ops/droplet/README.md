@@ -95,6 +95,8 @@ People type one shared password into a normal form on the site (`login.html`), n
     sudo home-push devices            list name, device, date
     sudo home-push revoke ID          that device must sign in again
 
+The name and device also personalize the page, in the browser only: the home greeting says "Good evening, Maria"; the Tell the admin form starts with the name filled in and tells the admin which device the message came from; the Get alerts page starts with the device name; and each app page puts the apps that run on the visitor's own device first (from `platforms:` in `content/apps.yaml`, matched to the browser's device type) with a "Works on your ..." tag.
+
 The naming step is a record, not a check of identity: anyone with the password can type any name. Changing the password or running this change for the first time signs everyone out once.
 
  Caddy asks the push service to check the cookie (`forward_auth`) before serving any page; signed-out page requests are redirected to the sign-in form and data requests get 401. Five wrong passwords from one address lock it out for ten minutes. Changing the password signs everyone out. Run `install-push.sh` first so `home-push` knows `set-password`.

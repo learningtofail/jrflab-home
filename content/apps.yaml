@@ -1,7 +1,8 @@
 # Extra detail for each app page (app-<id>.html). Keys are card ids from catalogue.yaml.
 # An app without an entry still gets a page built from its catalogue block.
 # `features` and `benefits` are original copy in plain words. Do not paste text from the project's own site.
-# `apps` is the list of apps people can install. Exactly one has `pick: true`; it is shown first.
+# `apps` is the list of apps people can install. Each lists `platforms` (android, ios, tv, windows, mac, linux) so the page can
+# put the apps for the visitor's own device first. Exactly one has `pick: true`; it is shown first.
 # Only state a `cost` that has been checked on the store page itself.
 # `screenshots`: list of {file, alt, caption}; each file lives in web/screens/. See README, "App pages".
 # Keep this file free of personal details: it is published.
@@ -32,17 +33,20 @@ jellyfin:
   - One login per person, so nobody loses their place.
   apps:
   - name: Moonfin
+    platforms: [android, tv, ios]
     pick: true
     where: Android phones, tablets and Android TV. Also free on iPhone and Apple TV.
     why: Ask for a movie or show from inside the app, and see suggestions for titles we do not have yet.
     cost: Its store page lists no data collected
     store: https://play.google.com/store/apps/details?id=org.moonfin.androidtv
   - name: Jellyfin for Android TV
+    platforms: [tv]
     where: Android TV and Fire TV
     cost: Free
     why: The official TV app. Plain, with no request button.
     store: https://play.google.com/store/apps/details?id=org.jellyfin.androidtv
   - name: Jellyfin
+    platforms: [android]
     where: Android phones and tablets
     cost: Free
     why: The official phone app. Plain, with no request button.
@@ -74,22 +78,26 @@ navidrome:
   - Nothing disappears when a streaming service changes its catalogue.
   apps:
   - name: subtracks
+    platforms: [android]
     pick: true
     where: Android phones and tablets
     cost: Free, with no ads and no tracking
     why: Works with our music server, and keeps downloaded albums for offline listening.
     store: https://play.google.com/store/apps/details?id=com.subtracks
   - name: Symfonium
+    platforms: [android]
     where: Android phones and tablets
     cost: Paid, after a free trial. No ads.
     why: The most polished player, if you want to pay for it.
     store: https://play.google.com/store/search?q=symfonium&c=apps
   - name: Musly
+    platforms: [android, ios]
     where: Android phones, tablets and iPhone
     cost: Free
     why: A good-looking player that works on both Android and iPhone.
     store: https://play.google.com/store/search?q=musly&c=apps
   - name: Substreamer
+    platforms: [ios]
     where: iPhone and iPad
     cost: Free, with no ads
     why: A simple, free iPhone player.
@@ -167,6 +175,7 @@ audiobookshelf:
   - Books and shows stay on our server.
   apps:
   - name: Audiobookshelf
+    platforms: [android]
     pick: true
     where: Android phones and tablets
     why: The official app. Download books for offline listening.

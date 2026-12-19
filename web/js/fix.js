@@ -1,7 +1,12 @@
 // "Something not working?": show the app's live status and the steps to try, then tell the admin.
 // The message goes to /push/help on this site; nothing is stored in the page.
 import { startStatus, stateOf } from "./status.js";
+import { who } from "./who.js";
 startStatus();
+
+// Signed in: the name box starts filled in, and the admin is told which device this is.
+const me = who();
+if (me) document.getElementById("fix-name").value = me.name;
 
 const form = document.getElementById("fix-form");
 const note = document.getElementById("fix-note");
@@ -49,7 +54,7 @@ form.addEventListener("submit", async (event) => {
   try {
     const reply = await fetch("push/help", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ app: app.value, kind: form.elements.kind.value, message: form.elements.message.value, name: form.elements.name.value, contact: form.elements.contact.value }),
+      body: JSON.stringify({ app: app.value, kind: form.elements.kind.value, message: form.elements.message.value, name: form.elements.name.value, device: me ? me.device : "", contact: form.elements.contact.value }),
     });
     let doc = {};
     try { doc = await reply.json(); } catch { /* handled below */ }
