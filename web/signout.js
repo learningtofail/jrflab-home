@@ -27,6 +27,21 @@
     }
   });
 
+  // Reports that changed since this device last looked: a count on the menu link and on the app icon.
+  document.addEventListener("DOMContentLoaded", async () => {
+    const link = document.querySelector('a[href="tickets.html"]');
+    if (!link || !who()) return;
+    try {
+      const reply = await fetch("push/tickets/unread", { cache: "no-store" });
+      if (!reply.ok) return;
+      const { unread } = await reply.json();
+      if (unread > 0 && !location.pathname.endsWith("tickets.html")) {
+        link.textContent = `What\u2019s going on (${unread} new)`;
+        if (navigator.setAppBadge) navigator.setAppBadge(unread).catch(() => {});
+      } else if (navigator.clearAppBadge) navigator.clearAppBadge().catch(() => {});
+    } catch { /* offline: no count */ }
+  });
+
   document.addEventListener("click", async (event) => {
     const button = event.target.closest(".sign-out");
     if (!button) return;

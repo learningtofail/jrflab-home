@@ -192,7 +192,7 @@ def slug(text):
 
 
 def masthead(home=True):
-    links = ('<a href="fix.html">Not working?</a><a href="alerts.html">Get alerts</a><a href="help.html">Help and setup</a><a href="#changes">What changed</a>' if home
+    links = ('<a href="fix.html">Not working?</a><a href="tickets.html">What&#8217;s going on</a><a href="alerts.html">Get alerts</a><a href="help.html">Help and setup</a><a href="#changes">What changed</a>' if home
              else '<a href="./">Back to Home</a>')
     return f"""<header class="mast"><div class="mast-inner">
 <a class="wordmark" href="./">jrflab home<b>.</b></a>
@@ -406,6 +406,19 @@ def login_body():
 </main>"""
 
 
+def tickets_body():
+    return f"""{masthead(home=False)}
+<main class="sheet tickets-page">
+<h1>What's going on</h1>
+<p>Every problem anyone reports is listed here, so you can see whether the admin already knows. If it is happening to you
+too, press <strong>I have this too</strong> instead of sending another report. Account requests are only shown to the person who asked.</p>
+<p id="tickets-note" class="alerts-note" role="status" aria-live="polite"></p>
+<section aria-labelledby="open-h"><h2 id="open-h">Open</h2><ul id="tickets-open" class="ticket-list"></ul></section>
+<section aria-labelledby="done-h"><h2 id="done-h">Recently closed</h2><ul id="tickets-done" class="ticket-list"></ul></section>
+<p><a class="btn btn-primary" href="fix.html">Report a problem</a> <a class="btn" href="alerts.html">Get updates on my reports</a></p>
+</main>"""
+
+
 def alerts_body(services, apps):
     boxes = "".join(
         f'<label class="check"><input type="checkbox" name="service" value="{esc(s["id"])}"><span>{pick_label(s, apps)}{pick_apps(s, apps)}</span></label>'
@@ -430,6 +443,7 @@ until you turn them on, and they only apply to the device you turn them on from.
 <label class="check"><input type="checkbox" name="notice" value="service"><span>Service updates <span class="pick-name">(maintenance, new apps and changes)</span></span></label>
 <label class="check"><input type="checkbox" name="notice" value="software"><span>Software updates <span class="pick-name">(new versions of the apps)</span></span></label>
 <label class="check"><input type="checkbox" name="notice" value="other"><span>Other messages from the admin</span></label>
+<label class="check"><input type="checkbox" name="tickets"><span>Updates on my reports <span class="pick-name">(when the admin replies or changes a report you sent or followed)</span></span></label>
 </fieldset>
 <fieldset><legend>Which services (for the up and down alerts)</legend>
 <label class="check"><input type="radio" name="scope" value="all" checked> All of them</label>
@@ -506,6 +520,8 @@ def build_home(catalogue, changelog, helpdoc, out, show_all, today, apps_doc=Non
         page("Something not working?", fix_body(services, apps, helpdoc), '<script type="module" src="js/fix.js"></script>\n'), encoding="utf-8")
     (out / "login.html").write_text(
         page("Family sign-in", login_body(), '<script type="module" src="js/login.js"></script>\n', pwa=False), encoding="utf-8")
+    (out / "tickets.html").write_text(
+        page("What's going on", tickets_body(), '<script type="module" src="js/tickets.js"></script>\n'), encoding="utf-8")
     (out / "alerts.html").write_text(
         page("Get alerts", alerts_body(services, apps), '<script type="module" src="js/alerts.js"></script>\n'), encoding="utf-8")
     write_changes(out, changelog)

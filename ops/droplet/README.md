@@ -144,3 +144,18 @@ Optional freshness monitor: put a Kuma push URL (https only) in `/etc/home-statu
 
 Page: `ln -sfn releases/<older release> /srv/home/site/current.new && mv -T /srv/home/site/current.new /srv/home/site/current` (as `dvara`), and `sudo systemctl stop dvara-build.timer` until the cause is fixed.
 Hosting: point the `home` record back at GitHub Pages (see `PROJECT-SUMMARY.md`).
+
+
+## Tickets (What's going on)
+
+Every "Not working?" report is a ticket in `/var/lib/dvara-push/tickets.db` (sqlite, mode 600). A report on an app that already has an open ticket joins it (the person is added as a follower and their words become a comment). A report on an app whose ticket was marked fixed in the last 24 hours reopens that ticket. Account requests are tickets too but are only shown to the person who asked.
+Everyone signed in sees all other tickets, without names, devices or contact details. Authors show as "You", "A family member" or "The admin".
+
+Admin commands (on the droplet):
+
+    sudo home-push tickets [STATUS]           open tickets, or those with one status
+    sudo home-push ticket 3 status looking    new, looking, planned, fixed, wontfix, dismissed
+    sudo home-push ticket 3 reply "Restarted it, try again"
+    sudo home-push ticket 3 notes "private note, never shown"
+
+Status changes and replies push to followers who turned on "Updates on my reports" on the Get alerts page (quiet hours are respected). A device is matched to its sign-in when it saves its alert settings while signed in, so existing alert devices need to open Get alerts and press Save changes once. The first start after the upgrade imports the old `inbox.jsonl` as dismissed tickets, once.

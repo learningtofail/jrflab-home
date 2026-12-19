@@ -2,6 +2,7 @@
 // The message goes to /push/help on this site; nothing is stored in the page.
 import { startStatus, stateOf } from "./status.js";
 import { who } from "./who.js";
+import { h } from "./dom.js";
 startStatus();
 
 // Signed in: the name box starts filled in, and the admin is told which device this is.
@@ -60,8 +61,11 @@ form.addEventListener("submit", async (event) => {
     try { doc = await reply.json(); } catch { /* handled below */ }
     if (!reply.ok) throw new Error(doc.error || "That did not go through. Try again in a few minutes.");
     form.elements.message.value = "";
-    if (doc.delivered > 0) say("Sent. The admin has been told.", "ok");
-    else say("Sent. The admin will see it the next time they check.", "ok");
+    const told = doc.delivered > 0 ? "The admin has been told." : "The admin will see it the next time they check.";
+    if (doc.outcome === "joined") say(`That app already has an open report (number ${doc.ticket}). Yours was added to it. ${told}`, "ok");
+    else if (doc.outcome === "reopened") say(`That app was fixed earlier today, so report number ${doc.ticket} is open again. ${told}`, "ok");
+    else say(`Sent as report number ${doc.ticket}. ${told}`, "ok");
+    note.append(" ", h("a", { href: "tickets.html" }, "See what is going on"));
   } catch (error) {
     say(error.message || "Cannot reach the home server. Check your connection and try again.", "error");
   }

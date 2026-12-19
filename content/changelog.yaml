@@ -15,3 +15,9 @@ entries:
     type: Changed
     what: The home page now has a Menu button on phones, a skip link for keyboard users, larger tap targets, and text that follows your device's text size setting.
     action: Nothing
+  - date: 2026-12-19
+    service: All
+    type: New
+    what: Every problem report now gets a number. The new What's going on page shows what is already known, lets you say "I have this too", and shows the admin's replies. Turn on Updates on my reports in Get alerts to be told when your report changes.
+    action: Nothing
+    notice: software
