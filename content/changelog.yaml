@@ -26,3 +26,8 @@ entries:
     type: New
     what: A Calendar page shows holidays, moon phases, rocket launches, shows and home page news in a month view. It lists only public information.
     action: Nothing
+  - date: 2026-12-19
+    service: All
+    type: New
+    what: A Downloads page shows what the TV, movie and music apps are fetching for the house, with progress bars and how much each library is keeping up to date.
+    action: Nothing

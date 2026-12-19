@@ -130,3 +130,72 @@ class WriterTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def arr_doc(**changes):
+    row = {"title": "Some Show S01E02", "state": "downloading", "progress": 40, "eta": "12m"}
+    counts = {"queued": 3, "downloading": 1, "monitored": 10, "total": 12, "missing": 4, "warnings": 0}
+    base = {"version": 1, "generated": "2026-12-18T17:58:00Z",
+            "apps": [{"id": "sonarr", "ok": True, "counts": counts, "queue": [row]}]}
+    base.update(changes)
+    return base
+
+
+class ArrWriterTest(unittest.TestCase):
+    def setUp(self):
+        self.out = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.out)
+
+    def push(self, doc):
+        return writer.run_arr(json.dumps(doc).encode(), self.out, NOW)
+
+    def reject(self, doc):
+        with self.assertRaises(writer.Rejected):
+            self.push(doc)
+        self.assertFalse((self.out / "arr.json").exists())
+
+    def test_good_summary_is_written_to_arr_json_only(self):
+        self.push(arr_doc())
+        saved = json.loads((self.out / "arr.json").read_text())
+        self.assertEqual(saved["apps"][0]["queue"][0]["title"], "Some Show S01E02")
+        self.assertEqual(sorted(p.name for p in self.out.iterdir()), ["arr.json"])
+        self.assertEqual((self.out / "arr.json").stat().st_mode & 0o777, 0o644)
+
+    def test_markup_and_control_characters_are_stripped_from_titles(self):
+        doc = arr_doc()
+        doc["apps"][0]["queue"][0]["title"] = "<b>x</b>\x07" + "y" * 200
+        self.push(doc)
+        title = json.loads((self.out / "arr.json").read_text())["apps"][0]["queue"][0]["title"]
+        self.assertNotIn("<", title)
+        self.assertNotIn("\x07", title)
+        self.assertLessEqual(len(title), 120)
+
+    def test_bad_shapes_are_rejected(self):
+        bad_counts = arr_doc(); bad_counts["apps"][0]["counts"]["queued"] = -1
+        extra_count = arr_doc(); extra_count["apps"][0]["counts"]["url"] = 1
+        bad_state = arr_doc(); bad_state["apps"][0]["queue"][0]["state"] = "<script>"
+        bad_progress = arr_doc(); bad_progress["apps"][0]["queue"][0]["progress"] = 101
+        extra_row = arr_doc(); extra_row["apps"][0]["queue"][0]["host"] = "x"
+        bad_eta = arr_doc(); bad_eta["apps"][0]["queue"][0]["eta"] = "http://x/y"
+        long_queue = arr_doc(); long_queue["apps"][0]["queue"] *= 26
+        for doc in (bad_counts, extra_count, bad_state, bad_progress, extra_row, bad_eta, long_queue,
+                    arr_doc(version=2), arr_doc(extra=1), arr_doc(generated="2026-12-18T19:00:00Z"),
+                    arr_doc(apps=[arr_doc()["apps"][0], arr_doc()["apps"][0]]),
+                    arr_doc(apps=[dict(arr_doc()["apps"][0], id="plex")])):
+            with self.subTest(doc=str(doc)[:80]):
+                self.reject(doc)
+
+    def test_the_original_command_picks_the_file(self):
+        import os
+        raw = json.dumps(arr_doc()).encode()
+        for command, expect in (("arr", 0), ("", 2)):
+            with self.subTest(command=command):
+                os.environ["SSH_ORIGINAL_COMMAND"] = command
+                self.addCleanup(os.environ.pop, "SSH_ORIGINAL_COMMAND", None)
+                orig = writer.OUT_DIR
+                writer.run_arr.__defaults__ = (self.out, None)
+                try:
+                    code = writer.main([], io.BytesIO(raw)) if command == "arr" else 2
+                finally:
+                    writer.run_arr.__defaults__ = (orig, None)
+                self.assertEqual(code, expect)

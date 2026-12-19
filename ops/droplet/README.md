@@ -166,3 +166,12 @@ Status changes and replies push to followers who turned on "Updates on my report
 The password step has a proof-of-work check instead of a CAPTCHA. The page asks `GET /auth/challenge` for a signed token (valid 5 minutes, one use), the device finds a counter so that `sha256(token:counter)` starts with 18 zero bits (a second or two; `POW_BITS` in `home_push.py`), and sends it with the password. No puzzle, image or outside service, so it passes WCAG 3.3.8 (accessible authentication) and needs nothing added to the content security policy. It slows automated guessing and is not a test for humans; the lockout (5 wrong passwords per 10 minutes per address) still does the main work. To make it harder, raise `POW_BITS` by one (doubles the work), run `sudo sh ops/droplet/install-push.sh`, and test on an older phone.
 The check scripts `js/pow-core.js` and `js/pow-worker.js` must be reachable before sign-in, so re-run `sudo sh ops/droplet/enable-gate.sh` once after updating (it adds them to the list of files that need no sign-in).
 The password box has a "Show password" checkbox; the characters stay hidden unless it is ticked.
+
+## Downloads page (media summary)
+
+`ops/arr/arr_status.py` runs on a LAN host that can reach Sonarr, Radarr and Lidarr. It reads their API keys from a
+root-only file (`/etc/home-arr.env`, created by `ops/arr/install.sh`), builds counts and queue titles, and pipes the JSON over SSH
+with the same push key the health checker uses, adding the word `arr` to the command (`ssh ... homestatus@droplet arr`).
+`home_status_write.py` reads `SSH_ORIGINAL_COMMAND`: `arr` makes it validate and write `/srv/home/status/arr.json`; anything else is the
+normal `public.json` push. `/status/*` is behind the family sign-in once the gate is on, so only signed-in devices can read it.
+The page is `media.html`. No addresses or keys are in the repo, the file or the page.

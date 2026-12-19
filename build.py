@@ -192,7 +192,7 @@ def slug(text):
 
 
 def masthead(home=True):
-    links = ('<a href="fix.html">Not working?</a><a href="calendar.html">Calendar</a><a href="tickets.html">What&#8217;s going on</a><a href="alerts.html">Get alerts</a><a href="help.html">Help and setup</a><a href="#changes">What changed</a>' if home
+    links = ('<a href="fix.html">Not working?</a><a href="media.html">Downloads</a><a href="calendar.html">Calendar</a><a href="tickets.html">What&#8217;s going on</a><a href="alerts.html">Get alerts</a><a href="help.html">Help and setup</a><a href="#changes">What changed</a>' if home
              else '<a href="./">Back to Home</a>')
     return f"""<header class="mast"><div class="mast-inner">
 <a class="wordmark" href="./">jrflab home<b>.</b></a>
@@ -431,6 +431,18 @@ Nothing from the family&#8217;s own calendars is shown here.</p>
 </main>"""
 
 
+def media_body():
+    return f"""{masthead(home=False)}
+<main class="sheet media-page">
+<h1>Downloads</h1>
+<p>What the TV, movie and music apps are fetching for the house right now, and how much each one is keeping up to date. This page only shows;
+to ask for something new, use the request app on the home page.</p>
+<noscript><p>This page needs scripts turned on.</p></noscript>
+<p id="media-note" class="alerts-note" role="status" aria-live="polite">Loading.</p>
+<div id="media-root"></div>
+</main>"""
+
+
 def tickets_body():
     return f"""{masthead(home=False)}
 <main class="sheet tickets-page">
@@ -547,6 +559,8 @@ def build_home(catalogue, changelog, helpdoc, out, show_all, today, apps_doc=Non
         page("Family sign-in", login_body(), '<script type="module" src="js/login.js"></script>\n', pwa=False), encoding="utf-8")
     (out / "calendar.html").write_text(
         page("Calendar", calendar_body(), '<script type="module" src="js/calendar.js"></script>\n'), encoding="utf-8")
+    (out / "media.html").write_text(
+        page("Downloads", media_body(), '<script type="module" src="js/media.js"></script>\n'), encoding="utf-8")
     (out / "tickets.html").write_text(
         page("What's going on", tickets_body(), '<script type="module" src="js/tickets.js"></script>\n'), encoding="utf-8")
     (out / "alerts.html").write_text(
