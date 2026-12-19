@@ -158,7 +158,7 @@ def page(title, body, scripts="", page_class="", pwa=True):
         '<link rel="preload" href="fonts/atkinson-hyperlegible-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>\n'
         '<link rel="preload" href="fonts/archivo-latin-800-normal.woff2" as="font" type="font/woff2" crossorigin>\n'
         '<script src="theme.js"></script>\n'
-        f'{"<script src=\"pwa.js\" defer></script>" + chr(10) if pwa else ""}'
+        f'{"<script src=\"pwa.js\" defer></script><script src=\"signout.js\" defer></script>" + chr(10) if pwa else ""}'
         f"{scripts}</head>\n<body{f' class="{page_class}"' if page_class else ''}>\n{body}\n</body>\n</html>\n"
     )
 
@@ -172,7 +172,7 @@ def masthead(home=True):
              else '<a href="./">Back to Home</a>')
     return f"""<header class="mast"><div class="mast-inner">
 <a class="wordmark" href="./">jrflab home<b>.</b></a>
-<nav class="mast-meta" aria-label="Site">{links}<button class="theme-toggle" type="button" hidden>Dark theme</button></nav>
+<nav class="mast-meta" aria-label="Site">{links}<button class="sign-out" type="button">Sign out</button><button class="theme-toggle" type="button" hidden>Dark theme</button></nav>
 </div></header>"""
 
 
@@ -457,7 +457,7 @@ def build_home(catalogue, changelog, helpdoc, out, show_all, today, apps_doc=Non
         page("Alerts", alerts_body(services, apps), '<script type="module" src="js/alerts.js"></script>\n'), encoding="utf-8")
     listed = [{"id": s["id"], "name": s["name"], "page": f"app-{s['id']}.html"} for s in services]
     (out / "services.json").write_text(json.dumps({"services": listed}, indent=1) + "\n", encoding="utf-8")   # names for alert text
-    for asset in ("style.css", "theme.js", "pwa.js"):
+    for asset in ("style.css", "theme.js", "pwa.js", "signout.js"):
         shutil.copy(ROOT / "web" / asset, out / asset)
     shutil.copytree(ROOT / "web" / "js", out / "js")
     if (ROOT / "web" / "screens").is_dir():

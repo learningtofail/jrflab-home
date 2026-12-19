@@ -5,12 +5,6 @@ import { searchBox } from "./search.js";
 import { startStatus } from "./status.js";
 import { startToday } from "./today.js";
 
-// Ends the sign-in on this device, then reloads: with the family sign-in on, that lands on the sign-in form.
-async function signOut() {
-  try { await fetch("auth/logout", { method: "POST" }); } catch { /* offline: nothing to end */ }
-  location.replace("./");
-}
-
 function greeting(now) {
   const hour = now.getHours();
   if (hour < 5) return "Good night";
@@ -59,8 +53,7 @@ function render(data) {
       h("section", { class: "dash", "aria-label": "Today", hidden: true }, grid),
       details(data),
       changes(data)),
-    h("footer", { class: "foot" }, h("p", null, h("a", { href: "fix.html" }, data.contact), " ",
-      h("button", { type: "button", class: "linkbtn", onclick: signOut }, "Sign out"))));
+    h("footer", { class: "foot" }, h("p", null, h("a", { href: "fix.html" }, data.contact)))));
   startStatus();
   const jump = () => { if (location.hash) document.getElementById(decodeURIComponent(location.hash.slice(1)))?.scrollIntoView(); };
   jump();

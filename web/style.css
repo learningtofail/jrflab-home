@@ -409,3 +409,7 @@ li { overflow-wrap:anywhere; }
 
 .linkbtn { font:inherit; color:inherit; background:none; border:0; padding:0.5rem; min-height:2.75rem; text-decoration:underline; cursor:pointer; }
 .linkbtn:focus-visible { outline:3px solid var(--focus); outline-offset:2px; }
+.sign-out { font:inherit; font-size:14px; color:var(--on-hero); background:none; border:0; padding:6px 10px; border-radius:var(--radius-pill); cursor:pointer; white-space:nowrap; }
+.sign-out:hover { background:rgba(255,255,255,.12); }
+.sign-out:focus-visible { outline:3px solid var(--focus); outline-offset:2px; }
+@media (max-width:720px) { .sign-out { font-size:13px; padding:6px 8px; } }
