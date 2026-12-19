@@ -337,6 +337,11 @@ class BuildTest(unittest.TestCase):
         self.assertIn('name="kind" value="access"', (out / "fix.html").read_text())
         self.assertIn('href="fix.html"', (out / "help.html").read_text())
 
+    def test_menu_links_are_never_hidden_on_narrow_screens(self):
+        css = (ROOT / "web" / "style.css").read_text()
+        self.assertNotRegex(css, r"\.mast-meta a:not\(:first-child\)\s*\{[^}]*display\s*:\s*none")
+        self.assertIn("flex-wrap:wrap", css.split("@media (max-width:720px)", 1)[1].split("}", 8)[0] + css.split("@media (max-width:720px)", 1)[1][:600])
+
     def test_gate_script_edits_only_the_home_block_and_undoes_cleanly(self):
         import subprocess
         script = (ROOT / "ops" / "droplet" / "enable-gate.sh").read_text()

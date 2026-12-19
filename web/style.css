@@ -309,9 +309,10 @@ li { overflow-wrap:anywhere; }
   .wordmark, .mast-meta a, .theme-toggle { white-space:nowrap; }
   .mast-meta { gap:2px; font-size:13px; }
   .mast-meta a, .mast-meta a:visited { padding:6px 8px; }
-  .mast-meta a:not(:first-child) { display:none; }
+  .mast-inner { flex-wrap:wrap; row-gap:4px; }
+  .mast-meta { flex-basis:100%; margin-left:-8px; flex-wrap:wrap; row-gap:4px; }
   .theme-toggle { padding:4px 10px; font-size:12px; }
-  .hero { padding:80px 16px 92px; }
+  .hero { padding:118px 16px 92px; }
   .search button { padding:0 16px; }
   .page { padding:0 12px 24px; gap:18px; }
   .panel { padding:16px; }
