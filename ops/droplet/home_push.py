@@ -12,6 +12,10 @@
     home-push remove ID    delete one subscription (ID from `list`)
     home-push admin ID [off]  mark a subscription as the admin's: it also gets "Tell the admin" messages
     home-push inbox [N]    show the last N help messages (default 20)
+    home-push tickets [STATUS]            list open tickets (or those with that status)
+    home-push ticket ID status STATUS     new, looking, planned, fixed, wontfix or dismissed; tells the people following it
+    home-push ticket ID reply TEXT...     a public reply from the admin; tells the people following it
+    home-push ticket ID notes TEXT...     private notes, never shown to the family
 
 Nothing is sent to anyone who has not turned alerts on from the Alerts page on their own device. Each device picks
 which statuses alert it (down, having problems, back up), which services, and optional quiet hours.
@@ -37,6 +41,7 @@ import json
 import os
 import re
 import socketserver
+import sqlite3
 import sys
 import tempfile
 import threading
@@ -84,6 +89,14 @@ HELP_MAX = 300          # characters in a help message
 CONTACT_MAX = 60        # characters in "how to reach me"
 HELP_PER_IP = 3         # help messages per address per hour
 HELP_PER_DAY = 30       # help messages in total per day, so nobody can flood the admin's phone
+# Tickets: every report becomes one, so the family can see what is already known and hear back.
+TICKET_STATUSES = {"new": "New", "looking": "Looking into it", "planned": "Planned", "fixed": "Fixed", "wontfix": "Won't fix", "dismissed": "Dismissed"}
+TICKET_ACTIVE = ("new", "looking", "planned")
+TICKET_ARCHIVED = ("fixed", "wontfix")
+REOPEN_SECONDS = 24 * 3600   # a report on an app fixed within this long reopens that ticket
+COMMENT_MAX = 500
+COMMENTS_PER_DAY = 20        # comments, per device
+ARCHIVE_SHOWN = 20           # closed tickets listed to the family
 
 
 class Invalid(ValueError):
@@ -225,7 +238,10 @@ def check_prefs(raw, known_ids=None):
         raise Invalid("Choose at least one thing to be told about.")
     if not isinstance(notices, list) or any(n not in NOTICE_CHOICES for n in notices):
         raise Invalid("Choose from the listed kinds of messages.")
-    if not states and not notices:
+    tickets = raw.get("tickets", False)
+    if not isinstance(tickets, bool):
+        raise Invalid("Choose from the listed kinds of messages.")
+    if not states and not notices and not tickets:
         raise Invalid("Choose at least one thing to be told about.")
     services = raw.get("services")
     if services != "all":
@@ -252,7 +268,7 @@ def check_prefs(raw, known_ids=None):
     label = raw.get("label", "")
     if not isinstance(label, str) or not LABEL.fullmatch(label.strip()):
         raise Invalid("The device name can use letters, numbers and simple punctuation, up to 30 characters.")
-    return {"states": [s for s in STATE_CHOICES if s in states], "notices": [n for n in NOTICE_CHOICES if n in notices],
+    return {"states": [s for s in STATE_CHOICES if s in states], "notices": [n for n in NOTICE_CHOICES if n in notices], "tickets": tickets,
             "services": services, "quiet": quiet, "label": label.strip()}
 
 
@@ -505,6 +521,253 @@ def set_password_cli(conf=None):
 
 # ---------------------------------------------------------------- the API
 
+# ---------------------------------------------------------------- tickets
+
+class Tickets:
+    """Reports from the family, kept in tickets.db (sqlite, standard library). Anyone signed in sees every ticket except account
+    requests, which only the person who asked and the admin see. Names, contact details and device labels never leave this
+    class in a family-facing document: an author shows as "You", "A family member" or "The admin"."""
+
+    SCHEMA = """
+    CREATE TABLE IF NOT EXISTS tickets (
+        id INTEGER PRIMARY KEY, kind TEXT NOT NULL, app TEXT NOT NULL, reason TEXT NOT NULL, title TEXT NOT NULL,
+        message TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'new', device_id TEXT, who TEXT NOT NULL DEFAULT '',
+        device TEXT NOT NULL DEFAULT '', contact TEXT NOT NULL DEFAULT '', notes TEXT NOT NULL DEFAULT '',
+        created INTEGER NOT NULL, updated INTEGER NOT NULL, changed INTEGER NOT NULL, closed INTEGER);
+    CREATE TABLE IF NOT EXISTS comments (
+        id INTEGER PRIMARY KEY, ticket_id INTEGER NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
+        device_id TEXT, admin INTEGER NOT NULL DEFAULT 0, body TEXT NOT NULL, created INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS votes (
+        ticket_id INTEGER NOT NULL REFERENCES tickets(id) ON DELETE CASCADE, device_id TEXT NOT NULL,
+        PRIMARY KEY (ticket_id, device_id));
+    CREATE TABLE IF NOT EXISTS seen (device_id TEXT PRIMARY KEY, at INTEGER NOT NULL);
+    CREATE INDEX IF NOT EXISTS tickets_app ON tickets(app, kind, status);
+    """
+
+    def __init__(self, folder, clock=time.time):
+        self.path = Path(folder) / "tickets.db"
+        self.clock = clock
+        self.lock = threading.Lock()
+        self.comment_log = {}
+
+    @contextlib.contextmanager
+    def db(self):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        fresh = not self.path.exists()
+        con = sqlite3.connect(self.path, timeout=10)
+        con.row_factory = sqlite3.Row
+        con.execute("PRAGMA foreign_keys = ON")
+        if fresh:
+            os.chmod(self.path, 0o600)
+        con.executescript(self.SCHEMA)
+        try:
+            with con:
+                yield con
+        finally:
+            con.close()
+
+    def _now(self):
+        return int(self.clock())
+
+    def file_report(self, app, app_name, reason, message, who, device, contact, device_id, kind="report"):
+        """Record a report. Returns (ticket id, "new" | "joined" | "reopened"). A report on an app that already has an open
+        ticket joins it; a report on an app whose ticket was fixed in the last day reopens that ticket."""
+        now = self._now()
+        with self.db() as con:
+            if kind == "report":
+                row = con.execute("SELECT id FROM tickets WHERE kind='report' AND app=? AND status IN ('new','looking','planned') "
+                                  "ORDER BY id DESC LIMIT 1", (app,)).fetchone()
+                outcome = "joined"
+                if not row:
+                    row = con.execute("SELECT id FROM tickets WHERE kind='report' AND app=? AND status='fixed' AND closed>=? "
+                                      "ORDER BY closed DESC LIMIT 1", (app, now - REOPEN_SECONDS)).fetchone()
+                    outcome = "reopened"
+                if row:
+                    ticket_id = row["id"]
+                    note = f"{HELP_KINDS[reason]}" + (f": {message}" if message else "")
+                    con.execute("INSERT INTO comments (ticket_id, device_id, admin, body, created) VALUES (?,?,0,?,?)",
+                                (ticket_id, device_id, note[:COMMENT_MAX], now))
+                    if outcome == "reopened":
+                        con.execute("UPDATE tickets SET status='new', closed=NULL, changed=?, updated=? WHERE id=?", (now, now, ticket_id))
+                    else:
+                        con.execute("UPDATE tickets SET updated=? WHERE id=?", (now, ticket_id))
+                    if device_id:
+                        con.execute("INSERT OR IGNORE INTO votes (ticket_id, device_id) VALUES (?,?)", (ticket_id, device_id))
+                    return ticket_id, outcome
+            title = f"{app_name}: {HELP_KINDS[reason]}" if kind == "report" else f"Account request ({app_name})"
+            cursor = con.execute("INSERT INTO tickets (kind, app, reason, title, message, device_id, who, device, contact, created, updated, changed) "
+                                 "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", (kind, app, reason, title, message, device_id, who, device, contact, now, now, now))
+            if device_id:
+                con.execute("INSERT OR IGNORE INTO votes (ticket_id, device_id) VALUES (?,?)", (cursor.lastrowid, device_id))
+            return cursor.lastrowid, "new"
+
+    def _followers(self, con, ticket_id):
+        rows = con.execute("SELECT device_id FROM votes WHERE ticket_id=? UNION SELECT device_id FROM tickets WHERE id=? AND device_id IS NOT NULL",
+                           (ticket_id, ticket_id)).fetchall()
+        return {r[0] for r in rows}
+
+    def followers(self, ticket_id):
+        with self.db() as con:
+            return self._followers(con, ticket_id)
+
+    @staticmethod
+    def _iso(seconds):
+        return dt.datetime.fromtimestamp(seconds, dt.timezone.utc).isoformat(timespec="seconds") if seconds else None
+
+    def listing(self, device_id):
+        """What a signed-in family member sees: active tickets, recent closed ones, and which are theirs."""
+        with self.db() as con:
+            seen = con.execute("SELECT at FROM seen WHERE device_id=?", (device_id,)).fetchone()
+            seen = seen["at"] if seen else 0
+            marks = "'" + "','".join(TICKET_ACTIVE) + "'"
+            rows = con.execute(f"SELECT * FROM tickets WHERE status IN ({marks}) ORDER BY changed DESC, id DESC").fetchall()
+            rows += con.execute("SELECT * FROM tickets WHERE status IN ('fixed','wontfix') ORDER BY closed DESC, id DESC LIMIT ?", (ARCHIVE_SHOWN,)).fetchall()
+            out = []
+            for row in rows:
+                mine = bool(device_id) and row["device_id"] == device_id
+                if row["kind"] == "access" and not mine:
+                    continue
+                voted = bool(device_id) and con.execute("SELECT 1 FROM votes WHERE ticket_id=? AND device_id=?", (row["id"], device_id)).fetchone() is not None
+                comments = [{"id": c["id"], "who": "The admin" if c["admin"] else ("You" if device_id and c["device_id"] == device_id else "A family member"),
+                             "admin": bool(c["admin"]), "body": c["body"], "when": self._iso(c["created"])}
+                            for c in con.execute("SELECT * FROM comments WHERE ticket_id=? ORDER BY id", (row["id"],))]
+                votes = con.execute("SELECT COUNT(*) FROM votes WHERE ticket_id=?", (row["id"],)).fetchone()[0]
+                out.append({"id": row["id"], "kind": row["kind"], "app": row["app"], "title": row["title"], "status": row["status"],
+                            "label": TICKET_STATUSES[row["status"]], "message": row["message"] if mine else "",
+                            "created": self._iso(row["created"]), "changed": self._iso(row["changed"]), "votes": votes,
+                            "voted": voted, "mine": mine, "unread": (mine or voted) and row["changed"] > seen, "comments": comments})
+        return {"tickets": out, "unread": sum(1 for t in out if t["unread"])}
+
+    def unread(self, device_id):
+        return self.listing(device_id)["unread"] if device_id else 0
+
+    def mark_seen(self, device_id):
+        with self.db() as con:
+            con.execute("INSERT INTO seen (device_id, at) VALUES (?,?) ON CONFLICT(device_id) DO UPDATE SET at=excluded.at", (device_id, self._now()))
+
+    def vote(self, ticket_id, device_id):
+        """Toggle this device's "I have this too". Returns the new vote count, or None if the ticket is closed or missing."""
+        with self.db() as con:
+            row = con.execute("SELECT status, kind FROM tickets WHERE id=?", (ticket_id,)).fetchone()
+            if not row or row["status"] not in TICKET_ACTIVE or row["kind"] != "report":
+                return None
+            if con.execute("DELETE FROM votes WHERE ticket_id=? AND device_id=?", (ticket_id, device_id)).rowcount == 0:
+                con.execute("INSERT INTO votes (ticket_id, device_id) VALUES (?,?)", (ticket_id, device_id))
+            return con.execute("SELECT COUNT(*) FROM votes WHERE ticket_id=?", (ticket_id,)).fetchone()[0]
+
+    def comment(self, ticket_id, device_id, body):
+        """A family comment on an open report. Returns False when the ticket is closed or missing."""
+        now = self._now()
+        with self.lock:
+            recent = [t for t in self.comment_log.get(device_id, []) if now - t < 86400]
+            if len(recent) >= COMMENTS_PER_DAY:
+                raise Invalid("That is a lot of comments for one day. Try again tomorrow.")
+            self.comment_log[device_id] = recent + [now]
+        with self.db() as con:
+            row = con.execute("SELECT status, kind FROM tickets WHERE id=?", (ticket_id,)).fetchone()
+            if not row or row["status"] not in TICKET_ACTIVE or row["kind"] != "report":
+                return False
+            con.execute("INSERT INTO comments (ticket_id, device_id, admin, body, created) VALUES (?,?,0,?,?)", (ticket_id, device_id, body, now))
+            con.execute("INSERT OR IGNORE INTO votes (ticket_id, device_id) VALUES (?,?)", (ticket_id, device_id))
+            con.execute("UPDATE tickets SET updated=? WHERE id=?", (now, ticket_id))
+            return True
+
+    # -- the admin's side (the command line)
+    def get(self, ticket_id):
+        with self.db() as con:
+            row = con.execute("SELECT * FROM tickets WHERE id=?", (ticket_id,)).fetchone()
+            return dict(row) if row else None
+
+    def admin_list(self, status=None):
+        with self.db() as con:
+            if status:
+                rows = con.execute("SELECT * FROM tickets WHERE status=? ORDER BY id", (status,)).fetchall()
+            else:
+                rows = con.execute("SELECT * FROM tickets WHERE status IN ('new','looking','planned') ORDER BY id").fetchall()
+            return [dict(r) | {"votes": con.execute("SELECT COUNT(*) FROM votes WHERE ticket_id=?", (r["id"],)).fetchone()[0],
+                               "comments": con.execute("SELECT COUNT(*) FROM comments WHERE ticket_id=?", (r["id"],)).fetchone()[0]} for r in rows]
+
+    def set_status(self, ticket_id, status):
+        if status not in TICKET_STATUSES:
+            raise Invalid("Status must be one of: " + ", ".join(TICKET_STATUSES))
+        now = self._now()
+        with self.db() as con:
+            closed = now if status in TICKET_ARCHIVED else None
+            return con.execute("UPDATE tickets SET status=?, closed=?, changed=?, updated=? WHERE id=?", (status, closed, now, now, ticket_id)).rowcount == 1
+
+    def reply(self, ticket_id, body):
+        body = " ".join(body.split())
+        if not body or len(body) > COMMENT_MAX:
+            raise Invalid(f"A reply is 1 to {COMMENT_MAX} characters.")
+        now = self._now()
+        with self.db() as con:
+            if not con.execute("SELECT 1 FROM tickets WHERE id=?", (ticket_id,)).fetchone():
+                return False
+            con.execute("INSERT INTO comments (ticket_id, device_id, admin, body, created) VALUES (?,NULL,1,?,?)", (ticket_id, body, now))
+            con.execute("UPDATE tickets SET changed=?, updated=? WHERE id=?", (now, now, ticket_id))
+            return True
+
+    def set_notes(self, ticket_id, text):
+        with self.db() as con:
+            return con.execute("UPDATE tickets SET notes=? WHERE id=?", (text[:2000], ticket_id)).rowcount == 1
+
+    def import_inbox(self, path, services):
+        """One-time import of the old inbox.jsonl, so earlier reports show up as tickets. Safe to run again: it only runs on an empty table."""
+        with self.db() as con:
+            if con.execute("SELECT 1 FROM tickets LIMIT 1").fetchone():
+                return 0
+        count = 0
+        try:
+            lines = Path(path).read_text(encoding="utf-8").splitlines()
+        except OSError:
+            return 0
+        for line in lines:
+            try:
+                item = json.loads(line)
+                when = int(dt.datetime.fromisoformat(item["when"]).timestamp())
+                app, reason = item["app"], item["kind"]
+                if reason not in HELP_KINDS:
+                    continue
+                name = services.get(app, {}).get("name", app)
+                kind = "access" if reason == "access" else "report"
+                title = f"{name}: {HELP_KINDS[reason]}" if kind == "report" else f"Account request ({name})"
+                with self.db() as con:
+                    con.execute("INSERT INTO tickets (kind, app, reason, title, message, status, who, device, contact, created, updated, changed, closed) "
+                                "VALUES (?,?,?,?,?,'dismissed',?,?,?,?,?,?,NULL)", (kind, app, reason, title, item.get("message", ""),
+                                item.get("name", ""), item.get("device", ""), item.get("contact", ""), when, when, when))
+                count += 1
+            except (ValueError, KeyError, TypeError):
+                continue
+        return count
+
+
+def tell_followers(tickets, ticket_id, title, body, store=None, sender=deliver, key=None, now=None):
+    """Push a ticket change to the devices that reported or followed it and turned on "updates on my reports".
+    Devices in quiet hours are skipped. Returns the number reached."""
+    store = store or Store(STATE)
+    key = key or load_key()
+    now = now or dt.datetime.now(dt.timezone.utc)
+    wanted = tickets.followers(ticket_id)
+    payload = {"title": title[:80], "body": body[:200], "tag": f"ticket-{ticket_id}", "url": "tickets.html"}
+    sent, gone = 0, []
+    for sid, sub in store.read()["subs"].items():
+        prefs = sub.get("prefs") or {}
+        if not prefs.get("tickets") or sub.get("device_id") not in wanted or in_quiet(prefs.get("quiet"), now):
+            continue
+        try:
+            sender(sub, payload, key)
+            sent += 1
+        except Gone:
+            gone.append(sid)
+        except DeliveryError:
+            pass
+    if gone:
+        with store.transaction() as data:
+            for sid in gone:
+                data["subs"].pop(sid, None)
+    return sent
+
+
 class Api:
     def __init__(self, store, key, code, sender=deliver, services=load_services, clock=time.time, gate=None):
         self.store, self.key, self.code = store, key, code
@@ -513,6 +776,7 @@ class Api:
         self.lock = threading.Lock()
         self.hits, self.misses, self.tests = {}, {}, {}
         self.helps, self.help_day = {}, []
+        self.tickets = Tickets(self.store.folder, clock=clock)
 
     # -- rate limits (in memory; a restart resets them, which is fine for a family site)
     def _busy(self, ip):
@@ -541,13 +805,23 @@ class Api:
         return hmac.compare_digest(a, b)
 
     # -- routes
-    def handle(self, method, path, body, ip):
+    def handle(self, method, path, body, ip, headers=None):
         if self._busy(ip):
             return 429, {"error": "Too many requests. Wait a minute and try again."}
         if method == "GET" and path == "/push/key":
             return 200, {"key": b64e(point_bytes(self.key.public_key()))}
+        found = self.gate.session(cookie_value((headers or {}).get("Cookie"))) if headers else None
+        device_id = found[0] if found else None
+        if method == "GET" and path in ("/push/tickets", "/push/tickets/unread"):
+            if not device_id:
+                return 401, {"error": "Sign in to see reports."}
+            if path.endswith("unread"):
+                return 200, {"unread": self.tickets.unread(device_id)}
+            return 200, self.tickets.listing(device_id)
         routes = {"/push/subscribe": self.subscribe, "/push/prefs": self.prefs, "/push/update": self.update,
-                  "/push/test": self.test, "/push/unsubscribe": self.unsubscribe, "/push/help": self.help}
+                  "/push/test": self.test, "/push/unsubscribe": self.unsubscribe, "/push/help": self.help,
+                  "/push/tickets/vote": self.ticket_vote, "/push/tickets/comment": self.ticket_comment,
+                  "/push/tickets/seen": self.ticket_seen}
         if path not in routes:
             return 404, {"error": "Not found."}
         if method != "POST":
@@ -559,7 +833,7 @@ class Api:
         except (ValueError, UnicodeDecodeError):
             return 400, {"error": "That request was not understood."}
         try:
-            return routes[path](doc, ip)
+            return routes[path](doc, ip, device_id=device_id)
         except Invalid as error:
             return 400, {"error": str(error)}
 
@@ -674,7 +948,7 @@ class Api:
             return None, None
         return sid, found
 
-    def subscribe(self, doc, ip):
+    def subscribe(self, doc, ip, device_id=None):
         if self._locked_out(ip):
             return 429, {"error": "Too many wrong codes. Wait ten minutes and try again."}
         if not self._code_ok(doc.get("code")):
@@ -689,24 +963,28 @@ class Api:
             created = data["subs"].get(sid, {}).get("created") or dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
             admin = bool(data["subs"].get(sid, {}).get("admin"))
             data["subs"][sid] = {**sub, "prefs": prefs, "created": created, "held": False, "admin": admin}
+            if device_id:
+                data["subs"][sid]["device_id"] = device_id
         return 200, {"ok": True, "prefs": prefs}
 
-    def prefs(self, doc, ip):
+    def prefs(self, doc, ip, device_id=None):
         sid, found = self._find(self.store.read(), doc)
         if not found:
             return 404, {"error": "Alerts are not turned on for this device."}
         return 200, {"ok": True, "prefs": found["prefs"]}
 
-    def update(self, doc, ip):
+    def update(self, doc, ip, device_id=None):
         prefs = check_prefs(doc.get("prefs"), self._known())
         with self.store.transaction() as data:
             sid, found = self._find(data, doc)
             if not found:
                 return 404, {"error": "Alerts are not turned on for this device."}
             found["prefs"], found["held"] = prefs, False
+            if device_id:
+                found["device_id"] = device_id
         return 200, {"ok": True, "prefs": prefs}
 
-    def test(self, doc, ip):
+    def test(self, doc, ip, device_id=None):
         sid, found = self._find(self.store.read(), doc)
         if not found:
             return 404, {"error": "Alerts are not turned on for this device."}
@@ -726,7 +1004,7 @@ class Api:
             return 502, {"error": f"The test could not be delivered ({error})."}
         return 200, {"ok": True}
 
-    def help(self, doc, ip):
+    def help(self, doc, ip, device_id=None):
         """A person tells the admin about a problem. Stored for the admin and pushed to the admin's devices."""
         names = self.services()
         app, kind = doc.get("app"), doc.get("kind")
@@ -766,12 +1044,45 @@ class Api:
             fd = os.open(self.store.folder / "inbox.jsonl", os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
             with os.fdopen(fd, "a", encoding="utf-8") as handle:
                 handle.write(json.dumps(entry) + "\n")
+        ticket_id, outcome = self.tickets.file_report(app, names[app]["name"], kind, message, who, device, contact, device_id,
+                                                      kind="access" if kind == "access" else "report")
         body = f"{HELP_KINDS[kind]}" + (f" ({who}{', on ' + device if device else ''})" if who or device else "") + (f": {message[:120]}" if message else "") + (f" | Reach: {contact}" if contact else "")
-        payload = {"title": f"Help with {names[app]['name']}", "body": body, "tag": f"help-{app}", "url": "./"}
+        lead = {"new": "", "joined": "Another report on ticket ", "reopened": "Reopened ticket "}[outcome]
+        payload = {"title": f"Help with {names[app]['name']}", "body": (f"{lead}#{ticket_id}. " if lead else f"#{ticket_id}. ") + body, "tag": f"help-{app}", "url": "./"}
         delivered = self._tell_admins(payload)
-        return 200, {"ok": True, "delivered": delivered}
+        return 200, {"ok": True, "delivered": delivered, "ticket": ticket_id, "outcome": outcome}
 
-    def unsubscribe(self, doc, ip):
+    def ticket_vote(self, doc, ip, device_id=None):
+        if not device_id:
+            return 401, {"error": "Sign in to follow a report."}
+        ticket_id = doc.get("id")
+        if not isinstance(ticket_id, int) or isinstance(ticket_id, bool):
+            raise Invalid("Choose a report.")
+        votes = self.tickets.vote(ticket_id, device_id)
+        if votes is None:
+            return 409, {"error": "That report is closed or no longer there."}
+        return 200, {"ok": True, "votes": votes}
+
+    def ticket_comment(self, doc, ip, device_id=None):
+        if not device_id:
+            return 401, {"error": "Sign in to comment."}
+        ticket_id, body = doc.get("id"), doc.get("body")
+        if not isinstance(ticket_id, int) or isinstance(ticket_id, bool) or not isinstance(body, str):
+            raise Invalid("Choose a report and write a comment.")
+        body = " ".join(body.split())
+        if not body or len(body) > COMMENT_MAX or not body.isprintable():
+            raise Invalid(f"A comment is 1 to {COMMENT_MAX} characters.")
+        if not self.tickets.comment(ticket_id, device_id, body):
+            return 409, {"error": "That report is closed or no longer there."}
+        return 200, {"ok": True}
+
+    def ticket_seen(self, doc, ip, device_id=None):
+        if not device_id:
+            return 401, {"error": "Sign in first."}
+        self.tickets.mark_seen(device_id)
+        return 200, {"ok": True}
+
+    def unsubscribe(self, doc, ip, device_id=None):
         with self.store.transaction() as data:
             sid, found = self._find(data, doc)
             if found:
@@ -951,7 +1262,7 @@ def make_handler(api):
             path = urllib.parse.urlsplit(self.path).path
             if path.startswith("/auth/"):
                 return self._answer(*api.auth(method, path, body, self._ip(), self.headers))
-            self._answer(*api.handle(method, path, body, self._ip()))
+            self._answer(*api.handle(method, path, body, self._ip(), self.headers))
 
         def do_GET(self):
             self._run("GET")
@@ -975,6 +1286,10 @@ def serve():
         print("no /etc/dvara-push/code; refusing to start", file=sys.stderr)
         return 1
     api = Api(Store(STATE), load_key(), code)
+    try:
+        api.tickets.import_inbox(STATE / "inbox.jsonl", api.services())   # earlier help messages become closed tickets, once
+    except (OSError, sqlite3.Error):
+        pass
     SOCKET.parent.mkdir(parents=True, exist_ok=True)
     SOCKET.unlink(missing_ok=True)
     with Server(str(SOCKET), make_handler(api)) as server:
@@ -1143,6 +1458,36 @@ def main(argv=None):
             reach = f"  [reach: {item['contact']}]" if item.get("contact") else ""
             print(f"{item['when'][:16].replace('T', ' ')}Z  {item['app']}  {HELP_KINDS.get(item['kind'], item['kind'])}{who}  {item['message']}{reach}")
         print(f"{len(lines)} message(s)")
+    elif command == "tickets":
+        shown = Tickets(STATE).admin_list(argv[1] if len(argv) == 2 else None)
+        for row in shown:
+            who = f" ({row['who']}{', ' + row['device'] if row['device'] else ''})" if row["who"] or row["device"] else ""
+            reach = f" [reach: {row['contact']}]" if row["contact"] else ""
+            print(f"#{row['id']}  {TICKET_STATUSES[row['status']]:<16} {row['title']}{who}  +{row['votes']}, {row['comments']} comment(s){reach}")
+            if row["message"]:
+                print(f"      {row['message']}")
+        print(f"{len(shown)} ticket(s)")
+    elif command == "ticket" and len(argv) >= 3 and argv[1].isdigit() and argv[2] in ("status", "reply", "notes") and len(argv) >= 4:
+        tickets, number = Tickets(STATE), int(argv[1])
+        row = tickets.get(number)
+        if not row:
+            print("no such ticket", file=sys.stderr)
+            return 1
+        try:
+            if argv[2] == "status":
+                done = tickets.set_status(number, argv[3])
+                title, text = f"{row['title']}", f"Status: {TICKET_STATUSES[argv[3]]}"
+            elif argv[2] == "reply":
+                done = tickets.reply(number, " ".join(argv[3:]))
+                title, text = f"The admin replied: {row['title']}", " ".join(argv[3:])
+            else:
+                print("saved" if tickets.set_notes(number, " ".join(argv[3:])) else "no such ticket")
+                return 0
+        except Invalid as error:
+            print(error, file=sys.stderr)
+            return 2
+        sent = tell_followers(tickets, number, title, text, key=load_key()) if done and not (argv[2] == "status" and argv[3] == "dismissed") else 0
+        print(f"done; told {sent} device(s)")
     elif command == "announce" and len(argv) == 4:
         try:
             sent, quiet, gone = announce(argv[1], argv[2], argv[3])

@@ -886,5 +886,194 @@ class ServerTest(Fixture):
         self.assertEqual(len(self.store.read()["subs"]), 1)
 
 
+
+class TicketTest(Fixture):
+    """Reports as tickets: merging, reopening, who sees what, and telling the people who follow a ticket."""
+    PASSWORD = GateTest.PASSWORD
+    set_password, login, device_step, sign_in, cookie_of = GateTest.set_password, GateTest.login, GateTest.device, GateTest.sign_in, GateTest.cookie_of
+
+    def device(self, pending, name="Maria", device="Maria's phone", ip="1.2.3.4"):
+        return GateTest.device(self, pending, name, device, ip)
+
+    def setUp(self):
+        super().setUp()
+        self.conf = self.tmp / "conf"
+        self.conf.mkdir()
+        self.set_password(self.PASSWORD)
+        (self.conf / "session-key").write_text(push.b64e(os.urandom(32)) + "\n")
+        self.gate = push.Gate(self.conf, clock=lambda: self.clock[0], state=self.store.folder)
+        self.api = push.Api(self.store, self.key, "maple tree", sender=self.sender, clock=lambda: self.clock[0], gate=self.gate)
+        self.maria = self.sign_in(name="Maria", device="Maria's phone")
+        self.tom = self.sign_in(name="Tom", device="Tom's laptop")
+
+    def call(self, method, path, doc=None, cookie=None):
+        headers = {"Cookie": cookie} if cookie else {}
+        body = json.dumps(doc).encode() if doc is not None else b""
+        return self.api.handle(method, path, body, "1.2.3.4", headers)
+
+    def report(self, cookie, app="jellyfin", kind="wont_open", message="It will not open"):
+        status, doc = self.call("POST", "/push/help", {"app": app, "kind": kind, "message": message, "name": "Maria"}, cookie)
+        self.assertEqual(status, 200, doc)
+        return doc
+
+    def listing(self, cookie):
+        status, doc = self.call("GET", "/push/tickets", cookie=cookie)
+        self.assertEqual(status, 200, doc)
+        return doc["tickets"]
+
+    def follow(self, cookie, endpoint, tickets=True, states=()):
+        _, auth, sub = device(endpoint)
+        prefs = {"states": list(states), "services": "all", "quiet": None, "label": "", "tickets": tickets}
+        status, doc = self.call("POST", "/push/subscribe", {"code": "maple tree", "subscription": sub, "prefs": prefs}, cookie)
+        self.assertEqual(status, 200, doc)
+
+    def test_a_report_becomes_a_ticket_everyone_signed_in_can_see(self):
+        doc = self.report(self.maria)
+        self.assertEqual((doc["outcome"], doc["ticket"]), ("new", 1))
+        seen = self.listing(self.tom)
+        self.assertEqual([(t["title"], t["status"], t["mine"], t["votes"]) for t in seen], [("Jellyfin: Won't open", "new", False, 1)])
+        self.assertEqual(seen[0]["message"], "")          # the reporter's own words stay with the reporter
+        self.assertTrue(self.listing(self.maria)[0]["mine"])
+
+    def test_nothing_about_who_reported_reaches_the_family(self):
+        self.report(self.maria)
+        self.call("POST", "/push/tickets/comment", {"id": 1, "body": "Same here"}, self.tom)
+        text = json.dumps(self.listing(self.tom))
+        for secret in ("Maria", "Tom", "phone", "laptop"):
+            self.assertNotIn(secret, text)
+
+    def test_signing_in_is_required(self):
+        self.assertEqual(self.call("GET", "/push/tickets")[0], 401)
+        self.assertEqual(self.call("POST", "/push/tickets/vote", {"id": 1})[0], 401)
+
+    def test_a_second_report_on_the_same_app_joins_the_open_ticket(self):
+        self.report(self.maria)
+        doc = self.report(self.tom, kind="slow", message="Very slow")
+        self.assertEqual((doc["outcome"], doc["ticket"]), ("joined", 1))
+        ticket = self.listing(self.tom)[0]
+        self.assertEqual(ticket["votes"], 2)
+        self.assertEqual(ticket["comments"][-1]["body"], "Slow or stops: Very slow")
+        self.assertEqual(ticket["comments"][-1]["who"], "You")
+        self.assertEqual(len(self.listing(self.tom)), 1)
+
+    def test_different_apps_get_different_tickets(self):
+        self.report(self.maria)
+        self.assertEqual(self.report(self.maria, app="seerr")["outcome"], "new")
+
+    def test_a_fixed_ticket_reopens_when_the_app_is_reported_again_the_same_day(self):
+        self.report(self.maria)
+        self.api.tickets.set_status(1, "fixed")
+        self.clock[0] += 3600
+        doc = self.report(self.tom)
+        self.assertEqual((doc["outcome"], doc["ticket"]), ("reopened", 1))
+        self.assertEqual(self.listing(self.tom)[0]["status"], "new")
+
+    def test_a_ticket_fixed_yesterday_stays_closed_and_a_new_one_opens(self):
+        self.report(self.maria)
+        self.api.tickets.set_status(1, "fixed")
+        self.clock[0] += push.REOPEN_SECONDS + 60
+        doc = self.report(self.tom)
+        self.assertEqual((doc["outcome"], doc["ticket"]), ("new", 2))
+
+    def test_won_t_fix_does_not_reopen(self):
+        self.report(self.maria)
+        self.api.tickets.set_status(1, "wontfix")
+        self.assertEqual(self.report(self.tom)["outcome"], "new")
+
+    def test_me_too_toggles_and_closed_tickets_refuse_it(self):
+        self.report(self.maria)
+        self.assertEqual(self.call("POST", "/push/tickets/vote", {"id": 1}, self.tom), (200, {"ok": True, "votes": 2}))
+        self.assertEqual(self.call("POST", "/push/tickets/vote", {"id": 1}, self.tom)[1]["votes"], 1)
+        self.api.tickets.set_status(1, "fixed")
+        self.assertEqual(self.call("POST", "/push/tickets/vote", {"id": 1}, self.tom)[0], 409)
+        self.assertEqual(self.call("POST", "/push/tickets/comment", {"id": 1, "body": "hi"}, self.tom)[0], 409)
+
+    def test_account_requests_are_visible_only_to_the_person_who_asked(self):
+        self.report(self.maria, kind="access", message="Please add my friend")
+        self.assertEqual(self.listing(self.tom), [])
+        self.assertEqual(len(self.listing(self.maria)), 1)
+        self.assertEqual(self.call("POST", "/push/tickets/vote", {"id": 1}, self.tom)[0], 409)
+
+    def test_replies_show_as_the_admin_and_comments_are_validated(self):
+        self.report(self.maria)
+        self.assertTrue(self.api.tickets.reply(1, "Restarting it now"))
+        comment = self.listing(self.tom)[0]["comments"][0]
+        self.assertEqual((comment["who"], comment["admin"], comment["body"]), ("The admin", True, "Restarting it now"))
+        for bad in ("", "x" * (push.COMMENT_MAX + 1), "a\x00b"):
+            self.assertEqual(self.call("POST", "/push/tickets/comment", {"id": 1, "body": bad}, self.tom)[0], 400)
+        with self.assertRaises(push.Invalid):
+            self.api.tickets.reply(1, "")
+
+    def test_comments_are_limited_per_device_per_day(self):
+        self.report(self.maria)
+        for n in range(push.COMMENTS_PER_DAY):
+            self.assertEqual(self.call("POST", "/push/tickets/comment", {"id": 1, "body": f"c{n}"}, self.tom)[0], 200)
+        self.assertEqual(self.call("POST", "/push/tickets/comment", {"id": 1, "body": "one more"}, self.tom)[0], 400)
+
+    def test_unread_counts_changes_by_the_admin_until_the_device_looks(self):
+        self.report(self.maria)
+        self.assertEqual(self.listing(self.maria)[0]["unread"], True)      # new to a device that has never looked
+        self.call("POST", "/push/tickets/seen", {}, self.maria)
+        self.assertEqual(self.call("GET", "/push/tickets/unread", cookie=self.maria)[1], {"unread": 0})
+        self.clock[0] += 60
+        self.api.tickets.set_status(1, "looking")
+        self.assertEqual(self.call("GET", "/push/tickets/unread", cookie=self.maria)[1], {"unread": 1})
+        self.assertEqual(self.call("GET", "/push/tickets/unread", cookie=self.tom)[1], {"unread": 0})   # tom is not following it
+        self.call("POST", "/push/tickets/seen", {}, self.maria)
+        self.assertEqual(self.call("GET", "/push/tickets/unread", cookie=self.maria)[1], {"unread": 0})
+
+    def test_a_report_by_someone_else_does_not_make_followers_unread(self):
+        self.report(self.maria)
+        self.call("POST", "/push/tickets/seen", {}, self.maria)
+        self.clock[0] += 60
+        self.report(self.tom)
+        self.assertEqual(self.call("GET", "/push/tickets/unread", cookie=self.maria)[1], {"unread": 0})
+
+    def test_followers_are_told_when_the_admin_changes_or_replies_and_only_if_they_chose_it(self):
+        self.follow(self.maria, "https://fcm.googleapis.com/fcm/send/maria")
+        self.follow(self.tom, "https://fcm.googleapis.com/fcm/send/tom", tickets=False, states=["down"])
+        self.report(self.maria)
+        self.report(self.tom)
+        self.sent.clear()
+        sent = push.tell_followers(self.api.tickets, 1, "Jellyfin: Won't open", "Status: Fixed", store=self.store, sender=self.sender, key=self.key)
+        self.assertEqual(sent, 1)
+        self.assertEqual([m[0] for m in self.sent], ["https://fcm.googleapis.com/fcm/send/maria"])
+        self.assertEqual(self.sent[0][1]["url"], "tickets.html")
+
+    def test_followers_in_quiet_hours_are_skipped(self):
+        _, auth, sub = device("https://fcm.googleapis.com/fcm/send/maria")
+        prefs = {"states": [], "services": "all", "label": "", "tickets": True, "quiet": {"start": "09:00", "end": "17:00", "tz": "America/Toronto"}}
+        self.call("POST", "/push/subscribe", {"code": "maple tree", "subscription": sub, "prefs": prefs}, self.maria)
+        self.report(self.maria)
+        self.sent.clear()
+        self.assertEqual(push.tell_followers(self.api.tickets, 1, "t", "b", store=self.store, sender=self.sender, key=self.key, now=NOW), 0)
+
+    def test_a_device_with_only_ticket_updates_is_a_valid_subscription(self):
+        self.follow(self.maria, "https://fcm.googleapis.com/fcm/send/maria")
+        bad = self.call("POST", "/push/update", {"endpoint": "x", "auth": "y", "prefs": {"states": [], "services": "all", "tickets": "yes"}}, self.maria)
+        self.assertEqual(bad[0], 400)
+
+    def test_old_inbox_lines_are_imported_once_as_closed_tickets(self):
+        inbox = self.tmp / "inbox.jsonl"
+        inbox.write_text(json.dumps({"when": "2026-12-10T10:00:00+00:00", "app": "seerr", "kind": "slow", "name": "Tom", "device": "", "contact": "", "message": "slow"}) + "\n")
+        self.assertEqual(self.api.tickets.import_inbox(inbox, self.api.services()), 1)
+        self.assertEqual(self.api.tickets.import_inbox(inbox, self.api.services()), 0)
+        self.assertEqual(self.listing(self.tom), [])         # imported as dismissed: history for the admin, not news for the family
+        self.assertEqual(self.api.tickets.admin_list("dismissed")[0]["title"], "Seerr: Slow or stops")
+
+    def test_cli_status_reply_and_list(self):
+        self.report(self.maria)
+        old = push.STATE
+        push.STATE = self.state
+        try:
+            tickets = push.Tickets(self.state)
+            self.assertEqual(tickets.admin_list()[0]["id"], 1)
+            self.assertTrue(tickets.set_status(1, "looking"))
+            self.assertFalse(tickets.set_status(99, "looking"))
+            with self.assertRaises(push.Invalid):
+                tickets.set_status(1, "bogus")
+        finally:
+            push.STATE = old
+
 if __name__ == "__main__":
     unittest.main()
