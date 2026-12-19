@@ -666,12 +666,25 @@ class GateTest(Fixture):
         (self.conf / "session-key").write_text(push.b64e(os.urandom(32)) + "\n")
         self.gate = push.Gate(self.conf, clock=lambda: self.clock[0], state=self.store.folder)
         self.api = push.Api(self.store, self.key, "maple tree", sender=self.sender, clock=lambda: self.clock[0], gate=self.gate)
+        self.api.pow_bits = 8       # quick to solve in a test; the real number is push.POW_BITS
 
     def set_password(self, password):
         (self.conf / "gate-password").write_text(push.hash_password(password) + "\n")
 
-    def login(self, password, ip="1.2.3.4"):
-        return self.api.auth("POST", "/auth/login", json.dumps({"password": password}).encode(), ip, {})
+    def prove(self, ip="1.2.3.4"):
+        """What the page does: fetch a challenge and find a counter for it."""
+        status, doc, _ = self.api.auth("GET", "/auth/challenge", b"", ip, {})
+        self.assertEqual(status, 200)
+        counter = 0
+        while not push.proof_ok(doc["token"], counter, doc["bits"]):
+            counter += 1
+        return {"token": doc["token"], "counter": counter}
+
+    def login(self, password, ip="1.2.3.4", proof=True):
+        doc = {"password": password}
+        if proof:
+            doc["proof"] = self.prove(ip) if proof is True else proof
+        return self.api.auth("POST", "/auth/login", json.dumps(doc).encode(), ip, {})
 
     def device(self, pending, name="Maria", device="Maria's phone", ip="1.2.3.4"):
         body = json.dumps({"name": name, "device": device}).encode()
@@ -697,6 +710,31 @@ class GateTest(Fixture):
             if "Max-Age=0" not in each:
                 return each.split(";", 1)[0]
         raise AssertionError("no cookie set")
+
+    def test_login_needs_a_solved_one_use_challenge(self):
+        status, doc, _ = self.login(self.PASSWORD, proof=False)
+        self.assertEqual((status, doc.get("retry")), (400, True))
+        proof = self.prove()
+        self.assertEqual(self.login(self.PASSWORD, proof=proof)[0], 200)
+        self.assertEqual(self.login(self.PASSWORD, proof=proof)[0], 400)             # used once
+        self.assertEqual(self.login(self.PASSWORD, proof={"token": proof["token"], "counter": "x"})[0], 400)
+        forged = proof["token"].rsplit(".", 1)[0] + ".AAAA"
+        self.assertEqual(self.login(self.PASSWORD, proof={"token": forged, "counter": proof["counter"]})[0], 400)
+
+    def test_a_wrong_counter_or_an_old_challenge_is_refused(self):
+        _, doc, _ = self.api.auth("GET", "/auth/challenge", b"", "1.2.3.4", {})
+        bad = 0
+        while push.proof_ok(doc["token"], bad, doc["bits"]):
+            bad += 1
+        self.assertEqual(self.login(self.PASSWORD, proof={"token": doc["token"], "counter": bad})[0], 400)
+        proof = self.prove()
+        self.clock[0] += push.POW_SECONDS + 1
+        self.assertEqual(self.login(self.PASSWORD, proof=proof)[0], 400)
+
+    def test_the_challenge_route_is_get_only_and_off_when_the_gate_is_off(self):
+        self.assertEqual(self.api.auth("POST", "/auth/challenge", b"", "1.2.3.4", {})[0], 405)
+        (self.conf / "gate-password").write_text("")
+        self.assertEqual(self.api.auth("GET", "/auth/challenge", b"", "1.2.3.4", {})[0], 404)
 
     def test_right_password_alone_gives_no_session_only_the_naming_step(self):
         status, doc, headers = self.login(self.PASSWORD)
@@ -835,7 +873,7 @@ class GateTest(Fixture):
     def test_nothing_passes_when_the_sign_in_is_not_set_up(self):
         (self.conf / "gate-password").unlink()
         self.assertEqual(self.check("home_session=abcdefgh.1.AAAA")[0], 302)
-        self.assertEqual(self.login("anything at all")[0], 404)
+        self.assertEqual(self.login("anything at all", proof={"token": "x", "counter": 0})[0], 404)
 
     def test_bad_requests(self):
         self.assertEqual(self.api.auth("POST", "/auth/login", b"not json", "1.2.3.4", {})[0], 400)
@@ -890,7 +928,7 @@ class ServerTest(Fixture):
 class TicketTest(Fixture):
     """Reports as tickets: merging, reopening, who sees what, and telling the people who follow a ticket."""
     PASSWORD = GateTest.PASSWORD
-    set_password, login, device_step, sign_in, cookie_of = GateTest.set_password, GateTest.login, GateTest.device, GateTest.sign_in, GateTest.cookie_of
+    set_password, prove, login, device_step, sign_in, cookie_of = GateTest.set_password, GateTest.prove, GateTest.login, GateTest.device, GateTest.sign_in, GateTest.cookie_of
 
     def device(self, pending, name="Maria", device="Maria's phone", ip="1.2.3.4"):
         return GateTest.device(self, pending, name, device, ip)
@@ -903,6 +941,7 @@ class TicketTest(Fixture):
         (self.conf / "session-key").write_text(push.b64e(os.urandom(32)) + "\n")
         self.gate = push.Gate(self.conf, clock=lambda: self.clock[0], state=self.store.folder)
         self.api = push.Api(self.store, self.key, "maple tree", sender=self.sender, clock=lambda: self.clock[0], gate=self.gate)
+        self.api.pow_bits = 8
         self.maria = self.sign_in(name="Maria", device="Maria's phone")
         self.tom = self.sign_in(name="Tom", device="Tom's laptop")
 

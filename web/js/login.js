@@ -10,16 +10,47 @@ const target = () => {
   return safe ? next : "./";
 };
 
+// Show or hide the typed characters. The box keeps its place and focus either way.
+document.getElementById("login-show").addEventListener("change", (event) => {
+  form.elements.password.type = event.target.checked ? "text" : "password";
+});
+
+// The safety check: the server hands out a challenge, this device solves it (a second or two), and the answer goes
+// with the password. No puzzle and no outside service, so nothing to see, hear or solve.
+async function prove() {
+  const reply = await fetch("auth/challenge", { cache: "no-store" });
+  if (!reply.ok) throw new Error("challenge");
+  const { token, bits } = await reply.json();
+  const counter = await new Promise((resolve, reject) => {
+    let worker = null;
+    try { worker = new Worker("js/pow-worker.js", { type: "module" }); } catch { worker = null; }
+    if (!worker) {
+      import("./pow-core.js").then(({ solve }) => resolve(solve(token, bits)), reject);
+      return;
+    }
+    worker.onmessage = (event) => { worker.terminate(); resolve(event.data.counter); };
+    worker.onerror = () => {
+      worker.terminate();
+      import("./pow-core.js").then(({ solve }) => resolve(solve(token, bits)), reject);
+    };
+    worker.postMessage({ token, bits });
+  });
+  return { token, counter };
+}
+
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
   const password = form.elements.password.value;
   if (!password) return;
   send.disabled = true;
-  note.textContent = "";
+  note.dataset.kind = "";
+  note.textContent = "Checking, one moment.";
   form.elements.password.removeAttribute("aria-invalid");
   try {
+    const proof = await prove();
+    note.textContent = "";
     const reply = await fetch("auth/login", {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ password }),
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ password, proof }),
     });
     let doc = {};
     try { doc = await reply.json(); } catch { /* handled below */ }

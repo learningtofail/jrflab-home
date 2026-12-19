@@ -2,6 +2,7 @@ import datetime as dt
 import json
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -391,6 +392,25 @@ class BuildTest(unittest.TestCase):
     def test_type_scale_follows_browser_text_size(self):
         css = (ROOT / "web" / "style.css").read_text()
         self.assertEqual(re.findall(r"font-size:\s*[\d.]+px", css), [], "use rem so the user's text size setting applies")
+
+    def test_sign_in_check_hashes_match_the_server(self):
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node is not installed")
+        script = """
+import { sha256, solve } from process.argv[1];
+""".replace("process.argv[1]", json.dumps((ROOT / "web" / "js" / "pow-core.js").as_uri()))
+        script += """
+import { createHash } from "node:crypto";
+for (const s of ["", "abc", "x".repeat(55), "x".repeat(56), "x".repeat(64), "1999999999.AbC.def:123456"]) {
+  const mine = [...sha256(new TextEncoder().encode(s))].map((w) => w.toString(16).padStart(8, "0")).join("");
+  if (mine !== createHash("sha256").update(s).digest("hex")) { console.log("MISMATCH " + s.slice(0, 10)); process.exit(1); }
+}
+const counter = solve("1999999999.abc.def", 12);
+console.log(createHash("sha256").update("1999999999.abc.def:" + counter).digest().readUInt32BE(0) >>> 20 === 0 ? "ok" : "BAD");
+"""
+        out = subprocess.run([node, "--input-type=module", "-e", script], capture_output=True, text=True, timeout=60)
+        self.assertEqual(out.stdout.strip(), "ok", out.stdout + out.stderr)
 
     def test_every_script_parses(self):
         import shutil as sh, subprocess

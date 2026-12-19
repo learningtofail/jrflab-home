@@ -159,3 +159,10 @@ Admin commands (on the droplet):
     sudo home-push ticket 3 notes "private note, never shown"
 
 Status changes and replies push to followers who turned on "Updates on my reports" on the Get alerts page (quiet hours are respected). A device is matched to its sign-in when it saves its alert settings while signed in, so existing alert devices need to open Get alerts and press Save changes once. The first start after the upgrade imports the old `inbox.jsonl` as dismissed tickets, once.
+
+
+## Sign-in safety check and show password
+
+The password step has a proof-of-work check instead of a CAPTCHA. The page asks `GET /auth/challenge` for a signed token (valid 5 minutes, one use), the device finds a counter so that `sha256(token:counter)` starts with 18 zero bits (a second or two; `POW_BITS` in `home_push.py`), and sends it with the password. No puzzle, image or outside service, so it passes WCAG 3.3.8 (accessible authentication) and needs nothing added to the content security policy. It slows automated guessing and is not a test for humans; the lockout (5 wrong passwords per 10 minutes per address) still does the main work. To make it harder, raise `POW_BITS` by one (doubles the work), run `sudo sh ops/droplet/install-push.sh`, and test on an older phone.
+The check scripts `js/pow-core.js` and `js/pow-worker.js` must be reachable before sign-in, so re-run `sudo sh ops/droplet/enable-gate.sh` once after updating (it adds them to the list of files that need no sign-in).
+The password box has a "Show password" checkbox; the characters stay hidden unless it is ticked.

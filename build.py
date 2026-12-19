@@ -388,7 +388,8 @@ def login_body():
 <form id="login-form" method="post" action="login.html">
 <input class="visually-hidden" type="text" name="username" value="family" autocomplete="username" tabindex="-1" aria-hidden="true" readonly>
 <div><label for="login-password">Password</label>
-<input id="login-password" name="password" type="password" aria-describedby="login-note" autocomplete="current-password" required autofocus></div>
+<input id="login-password" name="password" type="password" aria-describedby="login-note" autocomplete="current-password" required autofocus>
+<label class="check show-password"><input type="checkbox" id="login-show"> Show password</label></div>
 <p class="buttons"><button class="btn btn-primary" type="submit" id="login-send">Sign in</button></p>
 <p id="login-note" class="alerts-note" role="status" aria-live="polite"></p>
 </form>

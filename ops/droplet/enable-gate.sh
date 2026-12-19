@@ -49,7 +49,7 @@ block = re.sub(r"\t# Family sign-in \(enable-gate\.sh\)\n.*?\t# end family sign-
 block = re.sub(r"\t# Family password \(enable-gate\.sh\)\n\t@gated [^\n]*\n\t(?:basic_auth|basicauth) @gated \{\n[^\n]*\n\t\}\n", "", block)
 if mode == "on":
     gate = ("\t# Family sign-in (enable-gate.sh)\n"
-            "\t@gated not path /login.html /js/login.js /style.css /theme.js /fonts/* /manifest.json /sw.js /pwa/* /auth/*"
+            "\t@gated not path /login.html /js/login.js /js/pow-core.js /js/pow-worker.js /style.css /theme.js /fonts/* /manifest.json /sw.js /pwa/* /auth/*"
             " /push/key /push/subscribe /push/prefs /push/update /push/test /push/unsubscribe\n"
             "\tforward_auth @gated unix//srv/home/run/push.sock {\n\t\turi /auth/check\n\t}\n"
             "\thandle /auth/* {\n\t\theader Cache-Control \"no-store\"\n\t\treverse_proxy unix//srv/home/run/push.sock\n\t}\n"

@@ -88,6 +88,10 @@ HELP_KINDS = {"wont_open": "Won't open", "sign_in": "Sign-in problem", "slow": "
 HELP_MAX = 300          # characters in a help message
 CONTACT_MAX = 60        # characters in "how to reach me"
 HELP_PER_IP = 3         # help messages per address per hour
+# Sign-in check: a small proof of work, so guessing the password costs a robot real time on every try. It needs no
+# puzzle, image or third party, so it works for everyone, with a keyboard or a screen reader.
+POW_BITS = 18           # leading zero bits wanted: about 260,000 hashes, a second or two on a phone
+POW_SECONDS = 300       # how long a challenge stays valid
 HELP_PER_DAY = 30       # help messages in total per day, so nobody can flood the admin's phone
 # Tickets: every report becomes one, so the family can see what is already known and hear back.
 TICKET_STATUSES = {"new": "New", "looking": "Looking into it", "planned": "Planned", "fixed": "Fixed", "wontfix": "Won't fix", "dismissed": "Dismissed"}
@@ -381,6 +385,14 @@ DEVICE_ID = re.compile(r"[A-Za-z0-9_-]{8,24}")
 DEVICE_LABEL = re.compile(r"[\w .,'()-]{1,30}")
 
 
+def proof_ok(token, counter, bits):
+    """True when sha256("token:counter") starts with `bits` zero bits."""
+    if not isinstance(counter, int) or isinstance(counter, bool) or not 0 <= counter < 2 ** 40 or not 1 <= bits <= 32:
+        return False
+    first = int.from_bytes(hashlib.sha256(f"{token}:{counter}".encode()).digest()[:4], "big")
+    return first >> (32 - bits) == 0
+
+
 class Gate:
     """One shared family password, then each device is named and gets its own signed cookie.
 
@@ -411,6 +423,20 @@ class Gate:
 
     def _sign(self, text):
         return b64e(hmac.new(self._key(), text.encode(), hashlib.sha256).digest())
+
+    def make_challenge(self):
+        """A signed, expiring challenge: expiry.nonce.signature. The page finds a counter that makes its hash start with zero bits."""
+        body = f"{int(self.clock()) + POW_SECONDS}.{b64e(os.urandom(12))}"
+        return f"{body}.{self._sign('pow|' + body)}"
+
+    def challenge_expiry(self, token):
+        """When this challenge expires, or None if it is not ours or has already expired."""
+        parts = token.split(".") if isinstance(token, str) else []
+        if len(parts) != 3 or not parts[0].isdigit():
+            return None
+        if not hmac.compare_digest(self._sign("pow|" + ".".join(parts[:2])), parts[2]) or int(parts[0]) < self.clock():
+            return None
+        return int(parts[0])
 
     def devices(self):
         try:
@@ -777,6 +803,7 @@ class Api:
         self.hits, self.misses, self.tests = {}, {}, {}
         self.helps, self.help_day = {}, []
         self.tickets = Tickets(self.store.folder, clock=clock)
+        self.pow_bits, self.pow_used = POW_BITS, {}
 
     # -- rate limits (in memory; a restart resets them, which is fine for a family site)
     def _busy(self, ip):
@@ -848,6 +875,14 @@ class Api:
                 where = "/login.html" + (f"?next={urllib.parse.quote(back, safe='/?&=%')}" if back else "")
                 return 302, {}, {"Location": where}
             return 401, {"error": "Sign in first."}, {}
+        if path == "/auth/challenge":
+            if method != "GET":
+                return 405, {"error": "Use GET."}, {}
+            if self._busy(ip):
+                return 429, {"error": "Too many tries. Wait a minute and try again."}, {}
+            if not self.gate.enabled():
+                return 404, {"error": "Sign-in is not turned on."}, {}
+            return 200, {"token": self.gate.make_challenge(), "bits": self.pow_bits}, {}
         if path not in ("/auth/login", "/auth/logout", "/auth/device", "/auth/renew"):
             return 404, {"error": "Not found."}, {}
         if method != "POST":
@@ -873,12 +908,31 @@ class Api:
             return 400, {"error": "Type the family password."}, {}
         if not self.gate.enabled():
             return 404, {"error": "Sign-in is not turned on."}, {}
+        proof = doc.get("proof") if isinstance(doc, dict) else None
+        if not self._proof_accepted(proof):
+            return 400, {"error": "The safety check did not finish. Try again.", "retry": True}, {}
         if not self.gate.check_password(given):
             self._miss(ip)
             return 403, {"error": "That password is not right."}, {}
         # The right password only opens the next step: naming this device. No session yet.
         cookie = f"{PENDING_COOKIE}={self.gate.pending_token()}; Max-Age={PENDING_SECONDS}; Path=/auth; Secure; HttpOnly; SameSite=Lax"
         return 200, {"ok": True, "next": "device"}, {"Set-Cookie": cookie}
+
+    def _proof_accepted(self, proof):
+        """One-use: a valid, unexpired challenge, a counter that solves it, and a challenge not seen before."""
+        if not isinstance(proof, dict):
+            return False
+        token, counter = proof.get("token"), proof.get("counter")
+        expires = self.gate.challenge_expiry(token)
+        if expires is None or not proof_ok(token, counter, self.pow_bits):
+            return False
+        now = self.clock()
+        with self.lock:
+            self.pow_used = {k: v for k, v in self.pow_used.items() if v >= now}
+            if token in self.pow_used:
+                return False
+            self.pow_used[token] = expires
+        return True
 
     def _device(self, body, ip, headers):
         """Second step of signing in: who is this, and which device. Needs the pending cookie from a right password."""
