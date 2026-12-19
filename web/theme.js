@@ -3,6 +3,8 @@
 (() => {
   const KEY = "jrf-theme";
   const root = document.documentElement;
+  root.classList.add("js");
+  if (window.matchMedia("(max-width: 720px)").matches) root.classList.add("menu-drawer");   // before first paint, so no flash of the open row           // styles that only make sense when scripts run (the drawer menu) hang off this
   let saved = null;
   try { saved = localStorage.getItem(KEY); } catch { saved = null; }
   root.dataset.theme = saved === "dark" ? "dark" : "light";

@@ -374,6 +374,24 @@ class BuildTest(unittest.TestCase):
         (self.content / "apps.yaml").write_text(yaml.safe_dump(doc))
         self.assertTrue(any("unknown platform" in e for e in self.run_build(show_all=True)))
 
+    def test_accessibility_basics_on_every_page(self):
+        self.run_build(show_all=True)
+        pages = sorted((self.tmp / "dist" / "home").glob("*.html"))
+        self.assertTrue(pages)
+        for page in pages:
+            html = page.read_text()
+            self.assertIn("lang=", html, page.name)
+            self.assertEqual(len(re.findall(r"<main\b", html)), 1, page.name)
+            self.assertRegex(html, r'class="skip-link" href="#(app|main)"', page.name)
+            self.assertRegex(html, r'<main[^>]*tabindex="-1"', page.name)
+            self.assertEqual(len(re.findall(r"<h1\b", html)), 1, page.name)
+            if page.name != "login.html":
+                self.assertIn('aria-controls="site-menu"', html, page.name)
+
+    def test_type_scale_follows_browser_text_size(self):
+        css = (ROOT / "web" / "style.css").read_text()
+        self.assertEqual(re.findall(r"font-size:\s*[\d.]+px", css), [], "use rem so the user's text size setting applies")
+
     def test_every_script_parses(self):
         import shutil as sh, subprocess
         if not sh.which("node"):

@@ -149,7 +149,22 @@ def leaks(folder, allowed):
     return found
 
 
+def skip_link(body):
+    """The first thing a keyboard or screen-reader user meets: a way past the menu to the content (WCAG 2.4.1)."""
+    target = "app" if '<main id="app"' in body else "main"
+    return f'<a class="skip-link" href="#{target}">Skip to main content</a>\n'
+
+
+def mark_main(body):
+    """Give the page's <main> an id the skip link can reach, and let it take focus when the link is used."""
+    if '<main id="app"' in body:
+        return body.replace('<main id="app"', '<main id="app" tabindex="-1"', 1)
+    return body.replace("<main ", '<main id="main" tabindex="-1" ', 1)
+
+
 def page(title, body, scripts="", page_class="", pwa=True):
+    skip = skip_link(body)
+    body = mark_main(body)
     return (
         '<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n'
         '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
@@ -167,8 +182,8 @@ def page(title, body, scripts="", page_class="", pwa=True):
         '<link rel="preload" href="fonts/atkinson-hyperlegible-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>\n'
         '<link rel="preload" href="fonts/archivo-latin-800-normal.woff2" as="font" type="font/woff2" crossorigin>\n'
         '<script src="theme.js"></script>\n'
-        f'{"<script src=\"pwa.js\" defer></script><script src=\"signout.js\" defer></script>" + chr(10) if pwa else ""}'
-        f"{scripts}</head>\n<body{f' class="{page_class}"' if page_class else ''}>\n{body}\n</body>\n</html>\n"
+        f'{"<script src=\"pwa.js\" defer></script><script src=\"signout.js\" defer></script><script src=\"menu.js\" defer></script>" + chr(10) if pwa else ""}'
+        f"{scripts}</head>\n<body{f' class="{page_class}"' if page_class else ''}>\n{skip}{body}\n</body>\n</html>\n"
     )
 
 
@@ -181,7 +196,8 @@ def masthead(home=True):
              else '<a href="./">Back to Home</a>')
     return f"""<header class="mast"><div class="mast-inner">
 <a class="wordmark" href="./">jrflab home<b>.</b></a>
-<nav class="mast-meta" aria-label="Site">{links}<button class="sign-out" type="button">Sign out</button><button class="theme-toggle" type="button" hidden>Dark theme</button></nav>
+<button class="menu-toggle" type="button" aria-expanded="false" aria-controls="site-menu" hidden><span class="menu-icon" aria-hidden="true"></span><span>Menu</span></button>
+<nav id="site-menu" class="mast-meta" aria-label="Site">{links}<button class="sign-out" type="button">Sign out</button><button class="theme-toggle" type="button" hidden>Dark theme</button></nav>
 </div></header>"""
 
 
@@ -297,9 +313,9 @@ def fix_body(services, apps, helpdoc):
 <div><label for="fix-message" id="fix-message-label">Details (optional, up to 300 characters)</label>
 <textarea id="fix-message" name="message" maxlength="300" rows="3"></textarea></div>
 <div><label for="fix-name">Your first name (optional)</label>
-<input id="fix-name" name="name" type="text" maxlength="30" autocomplete="off"></div>
+<input id="fix-name" name="name" type="text" maxlength="30" autocomplete="given-name"></div>
 <div><label for="fix-contact">How can the admin reach you? (optional)</label>
-<input id="fix-contact" name="contact" type="text" maxlength="60" autocomplete="off" placeholder="A phone number, an email address, or &quot;in person&quot;"></div>
+<input id="fix-contact" name="contact" type="text" maxlength="60" autocomplete="off" aria-describedby="fix-note" placeholder="A phone number, an email address, or &quot;in person&quot;"></div>
 <p class="small">Do not type passwords. The message and how to reach you go only to the admin.</p>
 <p class="buttons"><button class="btn btn-primary" type="submit" id="fix-send">Tell the admin</button></p>
 </form>
@@ -372,7 +388,7 @@ def login_body():
 <form id="login-form" method="post" action="login.html">
 <input class="visually-hidden" type="text" name="username" value="family" autocomplete="username" tabindex="-1" aria-hidden="true" readonly>
 <div><label for="login-password">Password</label>
-<input id="login-password" name="password" type="password" autocomplete="current-password" required autofocus></div>
+<input id="login-password" name="password" type="password" aria-describedby="login-note" autocomplete="current-password" required autofocus></div>
 <p class="buttons"><button class="btn btn-primary" type="submit" id="login-send">Sign in</button></p>
 <p id="login-note" class="alerts-note" role="status" aria-live="polite"></p>
 </form>
@@ -380,7 +396,7 @@ def login_body():
 <h2>Who is this?</h2>
 <p>Tell the admin who is signing in and which device this is. Only the admin sees it, and the admin can cut a device off if it is lost.</p>
 <div><label for="device-name">Your first name</label>
-<input id="device-name" name="name" type="text" maxlength="30" autocomplete="given-name" required></div>
+<input id="device-name" name="name" type="text" aria-describedby="device-note" maxlength="30" autocomplete="given-name" required></div>
 <div><label for="device-label">Name for this device</label>
 <input id="device-label" name="device" type="text" maxlength="30" autocomplete="off" required placeholder="For example, Maria's phone"></div>
 <p class="buttons"><button class="btn btn-primary" type="submit" id="device-send">Continue</button></p>
@@ -491,11 +507,11 @@ def build_home(catalogue, changelog, helpdoc, out, show_all, today, apps_doc=Non
     (out / "login.html").write_text(
         page("Family sign-in", login_body(), '<script type="module" src="js/login.js"></script>\n', pwa=False), encoding="utf-8")
     (out / "alerts.html").write_text(
-        page("Alerts", alerts_body(services, apps), '<script type="module" src="js/alerts.js"></script>\n'), encoding="utf-8")
+        page("Get alerts", alerts_body(services, apps), '<script type="module" src="js/alerts.js"></script>\n'), encoding="utf-8")
     write_changes(out, changelog)
     listed = [{"id": s["id"], "name": s["name"], "page": f"app-{s['id']}.html"} for s in services]
     (out / "services.json").write_text(json.dumps({"services": listed}, indent=1) + "\n", encoding="utf-8")   # names for alert text
-    for asset in ("style.css", "theme.js", "pwa.js", "signout.js"):
+    for asset in ("style.css", "theme.js", "pwa.js", "signout.js", "menu.js"):
         shutil.copy(ROOT / "web" / asset, out / asset)
     shutil.copytree(ROOT / "web" / "js", out / "js")
     if (ROOT / "web" / "screens").is_dir():

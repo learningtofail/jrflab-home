@@ -16,6 +16,7 @@ form.addEventListener("submit", async (event) => {
   if (!password) return;
   send.disabled = true;
   note.textContent = "";
+  form.elements.password.removeAttribute("aria-invalid");
   try {
     const reply = await fetch("auth/login", {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ password }),
@@ -25,6 +26,7 @@ form.addEventListener("submit", async (event) => {
     if (!reply.ok) {
       note.dataset.kind = "error";
       note.textContent = doc.error || "That did not work. Try again.";
+      form.elements.password.setAttribute("aria-invalid", "true");
       form.elements.password.select();
     } else if (doc.next === "device") {
       showDeviceStep();

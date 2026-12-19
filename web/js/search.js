@@ -12,7 +12,7 @@ function marked(text, query) {
 export function searchBox(data) {
   const services = data.groups.flatMap((group) => group.services.map((service) => ({ service, group })));
   const input = h("input", {
-    id: "q", type: "search", placeholder: "Search our apps and the web", "aria-label": "Search our apps and the web",
+    id: "q", type: "search", placeholder: "Search apps and the web", "aria-label": "Search apps and the web",
     role: "combobox", "aria-expanded": "false", "aria-controls": "suggest", "aria-autocomplete": "list", autocomplete: "off",
   });
   const box = h("div", { class: "suggest", id: "suggest", role: "listbox", "aria-label": "Suggestions", hidden: true });
