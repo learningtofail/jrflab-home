@@ -192,7 +192,7 @@ def slug(text):
 
 
 def masthead(home=True):
-    links = ('<a href="fix.html">Not working?</a><a href="tickets.html">What&#8217;s going on</a><a href="alerts.html">Get alerts</a><a href="help.html">Help and setup</a><a href="#changes">What changed</a>' if home
+    links = ('<a href="fix.html">Not working?</a><a href="calendar.html">Calendar</a><a href="tickets.html">What&#8217;s going on</a><a href="alerts.html">Get alerts</a><a href="help.html">Help and setup</a><a href="#changes">What changed</a>' if home
              else '<a href="./">Back to Home</a>')
     return f"""<header class="mast"><div class="mast-inner">
 <a class="wordmark" href="./">jrflab home<b>.</b></a>
@@ -406,6 +406,30 @@ def login_body():
 </main>"""
 
 
+def calendar_body():
+    kinds = {"holiday": "Holidays", "moon": "Moon phases", "launch": "Rocket launches", "show": "Shows and events", "news": "Home page news"}
+    boxes = "".join(f'<label class="check"><input type="checkbox" name="kind" value="{k}" checked><span class="dot dot-{k}" aria-hidden="true"></span>{v}</label>'
+                    for k, v in kinds.items())
+    return f"""{masthead(home=False)}
+<main class="sheet calendar-page">
+<h1>Calendar</h1>
+<noscript><p>The calendar needs scripts turned on. Holidays and news are also on the <a href="./">home page</a>.</p></noscript>
+<fieldset class="cal-filters"><legend>Show</legend>{boxes}</fieldset>
+<div class="cal-bar">
+<button class="btn" type="button" id="cal-prev" aria-label="Previous month">&#8249;<span class="cal-bar-text"> Previous</span></button>
+<h2 id="cal-title" class="cal-title" aria-live="polite"></h2>
+<button class="btn" type="button" id="cal-next" aria-label="Next month"><span class="cal-bar-text">Next </span>&#8250;</button>
+<button class="btn" type="button" id="cal-today">Today</button>
+</div>
+<p class="small">Arrow keys move between days, Page Up and Page Down change month.</p>
+<div id="cal-root"></div>
+<section id="cal-day" class="cal-day" aria-live="polite" aria-labelledby="cal-day-title"></section>
+<p class="small">Holidays are Canadian national plus Ontario and Qu&#233;bec. Moon phases are worked out here and are right to about a day.
+Launches come from Launch Library 2 and shows from Ticketmaster when the admin has set that up. Home page news is the list of changes on the home page.
+Nothing from the family&#8217;s own calendars is shown here.</p>
+</main>"""
+
+
 def tickets_body():
     return f"""{masthead(home=False)}
 <main class="sheet tickets-page">
@@ -520,6 +544,8 @@ def build_home(catalogue, changelog, helpdoc, out, show_all, today, apps_doc=Non
         page("Something not working?", fix_body(services, apps, helpdoc), '<script type="module" src="js/fix.js"></script>\n'), encoding="utf-8")
     (out / "login.html").write_text(
         page("Family sign-in", login_body(), '<script type="module" src="js/login.js"></script>\n', pwa=False), encoding="utf-8")
+    (out / "calendar.html").write_text(
+        page("Calendar", calendar_body(), '<script type="module" src="js/calendar.js"></script>\n'), encoding="utf-8")
     (out / "tickets.html").write_text(
         page("What's going on", tickets_body(), '<script type="module" src="js/tickets.js"></script>\n'), encoding="utf-8")
     (out / "alerts.html").write_text(

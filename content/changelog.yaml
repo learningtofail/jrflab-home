@@ -21,3 +21,8 @@ entries:
     what: Every problem report now gets a number. The new What's going on page shows what is already known, lets you say "I have this too", and shows the admin's replies. Turn on Updates on my reports in Get alerts to be told when your report changes.
     action: Nothing
     notice: software
+  - date: 2026-12-19
+    service: All
+    type: New
+    what: A Calendar page shows holidays, moon phases, rocket launches, shows and home page news in a month view. It lists only public information.
+    action: Nothing

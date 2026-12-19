@@ -177,15 +177,29 @@ def moon(ctx, cfg, loc=None):
 
 
 def holidays(ctx, cfg, loc=None):
-    """National holidays plus provincial ones for every configured location, labelled by place."""
+    """National holidays plus provincial ones for every configured location, labelled by place.
+    `items` feeds the Coming up tile (next few); `year` is this year and next, for the calendar page."""
     places = {l["holiday_region"]: l["name"] for l in ctx.cfg["locations"]}
-    rows = ctx.json("https://date.nager.at/api/v3/NextPublicHolidays/CA")
-    out = []
-    for row in rows:
-        where = [] if row.get("global") else [places[r] for r in (row.get("counties") or []) if r in places]
-        if row.get("global") or where:
-            out.append({"date": row["date"], "name": row.get("localName") or row["name"], "where": where})
-    return {"items": out[:5]}
+
+    def keep(rows):
+        found = []
+        for row in rows:
+            where = [] if row.get("global") else [places[r] for r in (row.get("counties") or []) if r in places]
+            if row.get("global") or where:
+                found.append({"date": row["date"], "name": row.get("localName") or row["name"], "where": where})
+        return found
+
+    out = keep(ctx.json("https://date.nager.at/api/v3/NextPublicHolidays/CA"))
+    every = {}
+    for year in (ctx.now.year, ctx.now.year + 1):
+        try:
+            for item in keep(ctx.json(f"https://date.nager.at/api/v3/PublicHolidays/{year}/CA")):
+                every[(item["date"], item["name"])] = item
+        except (OSError, ValueError, KeyError):
+            pass     # the calendar then shows only the next few; the tile is unaffected
+    for item in out:
+        every.setdefault((item["date"], item["name"]), item)
+    return {"items": out[:5], "year": sorted(every.values(), key=lambda i: (i["date"], i["name"]))}
 
 
 def events(ctx, cfg, loc):
