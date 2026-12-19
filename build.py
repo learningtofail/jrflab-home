@@ -168,7 +168,7 @@ def slug(text):
 
 
 def masthead(home=True):
-    links = ('<a href="fix.html">Not working?</a><a href="alerts.html">Alerts</a><a href="help.html">Help and setup</a><a href="#changes">What changed</a>' if home
+    links = ('<a href="fix.html">Not working?</a><a href="alerts.html">Get alerts</a><a href="help.html">Help and setup</a><a href="#changes">What changed</a>' if home
              else '<a href="./">Back to Home</a>')
     return f"""<header class="mast"><div class="mast-inner">
 <a class="wordmark" href="./">jrflab home<b>.</b></a>
@@ -367,6 +367,16 @@ def login_body():
 <p class="buttons"><button class="btn btn-primary" type="submit" id="login-send">Sign in</button></p>
 <p id="login-note" class="alerts-note" role="status" aria-live="polite"></p>
 </form>
+<form id="device-form" hidden>
+<h2>Who is this?</h2>
+<p>Tell the admin who is signing in and which device this is. Only the admin sees it, and the admin can cut a device off if it is lost.</p>
+<div><label for="device-name">Your first name</label>
+<input id="device-name" name="name" type="text" maxlength="30" autocomplete="given-name" required></div>
+<div><label for="device-label">Name for this device</label>
+<input id="device-label" name="device" type="text" maxlength="30" autocomplete="off" required placeholder="For example, Maria's phone"></div>
+<p class="buttons"><button class="btn btn-primary" type="submit" id="device-send">Continue</button></p>
+<p id="device-note" class="alerts-note" role="status" aria-live="polite"></p>
+</form>
 <noscript><p>Signing in needs JavaScript.</p></noscript>
 </main>"""
 
@@ -377,9 +387,9 @@ def alerts_body(services, apps):
         for s in services)
     return f"""{masthead(home=False)}
 <main class="sheet alerts-page">
-<h1>Alerts</h1>
-<p>Get a notification on this device when a service goes down or comes back. Alerts are off until you turn them on,
-and they only apply to the device you turn them on from.</p>
+<h1>Get alerts</h1>
+<p>Get a notification on this device when a service goes down or comes back, or when the admin has news. Alerts are off
+until you turn them on, and they only apply to the device you turn them on from.</p>
 <p id="alerts-note" class="alerts-note" role="status" aria-live="polite"></p>
 <form id="alerts-form" hidden>
 <div id="alerts-code-row"><label for="alerts-code">Alert code from the admin</label>
@@ -391,7 +401,12 @@ and they only apply to the device you turn them on from.</p>
 <label class="check"><input type="checkbox" name="state" value="problems"> Having problems</label>
 <label class="check"><input type="checkbox" name="state" value="recovered" checked> Back up</label>
 </fieldset>
-<fieldset><legend>Which services</legend>
+<fieldset><legend>Also tell me about</legend>
+<label class="check"><input type="checkbox" name="notice" value="service"><span>Service updates <span class="pick-name">(maintenance, new apps and changes)</span></span></label>
+<label class="check"><input type="checkbox" name="notice" value="software"><span>Software updates <span class="pick-name">(new versions of the apps)</span></span></label>
+<label class="check"><input type="checkbox" name="notice" value="other"><span>Other messages from the admin</span></label>
+</fieldset>
+<fieldset><legend>Which services (for the up and down alerts)</legend>
 <label class="check"><input type="radio" name="scope" value="all" checked> All of them</label>
 <label class="check"><input type="radio" name="scope" value="some"> Only the ones I choose</label>
 <div id="alerts-services" class="service-picks" hidden>{boxes}</div>

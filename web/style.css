@@ -401,7 +401,7 @@ li { overflow-wrap:anywhere; }
 .visually-hidden { position:absolute; width:1px; height:1px; margin:-1px; padding:0; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; border:0; }
 .login-page form { display:grid; gap:1rem; max-width:24rem; }
 .login-page label { display:block; font-weight:700; }
-.login-page input[type="password"] { font:inherit; color:var(--ink); background:var(--surface); border:1px solid var(--line-strong); border-radius:0.5rem; padding:0.6rem 0.75rem; min-height:2.75rem; width:100%; box-sizing:border-box; margin-top:0.25rem; }
+.login-page input[type="password"], .login-page input[type="text"]:not(.visually-hidden) { font:inherit; color:var(--ink); background:var(--surface); border:1px solid var(--line-strong); border-radius:0.5rem; padding:0.6rem 0.75rem; min-height:2.75rem; width:100%; box-sizing:border-box; margin-top:0.25rem; }
 .login-page input:focus-visible, .login-page button:focus-visible { outline:3px solid var(--focus); outline-offset:2px; }
 .login-page .buttons { margin:0; }
 

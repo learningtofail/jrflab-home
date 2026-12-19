@@ -48,15 +48,17 @@ const identity = (sub) => {
 
 function readPrefs() {
   const states = [...form.querySelectorAll('input[name="state"]:checked')].map((box) => box.value);
+  const notices = [...form.querySelectorAll('input[name="notice"]:checked')].map((box) => box.value);
   const some = form.querySelector('input[name="scope"]:checked').value === "some";
   const services = some ? [...form.querySelectorAll('input[name="service"]:checked')].map((box) => box.value) : "all";
   const quiet = form.elements.quiet.checked
     ? { start: form.elements.start.value, end: form.elements.end.value, tz: zone } : null;
-  return { states, services, quiet, label: form.elements.label.value.trim() };
+  return { states, notices, services, quiet, label: form.elements.label.value.trim() };
 }
 
 function fillPrefs(prefs) {
   for (const box of form.querySelectorAll('input[name="state"]')) box.checked = prefs.states.includes(box.value);
+  for (const box of form.querySelectorAll('input[name="notice"]')) box.checked = (prefs.notices || []).includes(box.value);
   const some = prefs.services !== "all";
   form.querySelector(`input[name="scope"][value="${some ? "some" : "all"}"]`).checked = true;
   for (const box of form.querySelectorAll('input[name="service"]')) box.checked = some && prefs.services.includes(box.value);
@@ -79,8 +81,8 @@ function setSubscribed(on) {
 }
 
 function problemWith(prefs) {
-  if (!prefs.states.length) return "Choose at least one thing to be told about.";
-  if (prefs.services !== "all" && !prefs.services.length) return "Choose at least one service, or choose all of them.";
+  if (!prefs.states.length && !prefs.notices.length) return "Choose at least one thing to be told about.";
+  if (prefs.states.length && prefs.services !== "all" && !prefs.services.length) return "Choose at least one service, or choose all of them.";
   if (prefs.quiet && prefs.quiet.start === prefs.quiet.end) return "Quiet hours must start and end at different times.";
   return "";
 }

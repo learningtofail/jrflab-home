@@ -4,6 +4,9 @@
     home-push serve        the small API behind /push/* (runs as a service, listens on a unix socket)
     home-push notify       compare the latest public.json with the last one seen and send alerts (run every minute)
     home-push genkey       create the VAPID key pair if it does not exist
+    home-push announce KIND TITLE MESSAGE  tell the devices that opted in (KIND: service, software or other)
+    home-push devices      list the devices that signed in (name, device, date)
+    home-push revoke ID    cut one device off; it must sign in again
     home-push set-password set or change the family password for the sign-in page (typed on the terminal, hidden)
     home-push list         show subscriptions (admin; endpoints are never printed)
     home-push remove ID    delete one subscription (ID from `list`)
@@ -64,6 +67,8 @@ MAX_ENDPOINT = 800
 STALE = dt.timedelta(minutes=15)
 FUTURE_SLACK = dt.timedelta(minutes=5)
 STATE_CHOICES = ("down", "problems", "recovered")
+# Messages from the admin, sent by hand with `home-push announce`. Each device opts in to the kinds it wants.
+NOTICE_CHOICES = {"service": "Service updates", "software": "Software updates", "other": "Other messages from the admin"}
 ID = re.compile(r"[a-z0-9-]{1,40}")
 LABEL = re.compile(r"[\w .,'()-]{0,30}")
 CLOCK = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
@@ -215,8 +220,12 @@ def check_prefs(raw, known_ids=None):
     """Clean a preferences object from the page. Raises Invalid with a message the person can act on."""
     if not isinstance(raw, dict):
         raise Invalid("Choose what to be told about.")
-    states = raw.get("states")
-    if not isinstance(states, list) or not states or any(s not in STATE_CHOICES for s in states):
+    states, notices = raw.get("states"), raw.get("notices", [])
+    if not isinstance(states, list) or any(s not in STATE_CHOICES for s in states):
+        raise Invalid("Choose at least one thing to be told about.")
+    if not isinstance(notices, list) or any(n not in NOTICE_CHOICES for n in notices):
+        raise Invalid("Choose from the listed kinds of messages.")
+    if not states and not notices:
         raise Invalid("Choose at least one thing to be told about.")
     services = raw.get("services")
     if services != "all":
@@ -243,8 +252,8 @@ def check_prefs(raw, known_ids=None):
     label = raw.get("label", "")
     if not isinstance(label, str) or not LABEL.fullmatch(label.strip()):
         raise Invalid("The device name can use letters, numbers and simple punctuation, up to 30 characters.")
-    return {"states": [s for s in STATE_CHOICES if s in states], "services": services, "quiet": quiet,
-            "label": label.strip()}
+    return {"states": [s for s in STATE_CHOICES if s in states], "notices": [n for n in NOTICE_CHOICES if n in notices],
+            "services": services, "quiet": quiet, "label": label.strip()}
 
 
 def in_quiet(quiet, now_utc):
@@ -348,11 +357,22 @@ def safe_next(uri):
     return uri
 
 
-class Gate:
-    """One shared family password and signed session cookies. Both secrets live in /etc/dvara-push."""
+PENDING_COOKIE = "home_pending"
+PENDING_SECONDS = 15 * 60
+DEVICE_ID = re.compile(r"[A-Za-z0-9_-]{8,24}")
+DEVICE_LABEL = re.compile(r"[\w .,'()-]{1,30}")
 
-    def __init__(self, conf=None, clock=time.time):
+
+class Gate:
+    """One shared family password, then each device is named and gets its own signed cookie.
+
+    The password alone only opens a short "who is this?" step (the pending cookie). Naming the device records it in
+    devices.json (name, device, when) and issues the 30-day session cookie, which carries that device's id so the
+    admin can list devices and cut one off with `home-push revoke`. Secrets live in /etc/dvara-push."""
+
+    def __init__(self, conf=None, clock=time.time, state=None):
         self.conf, self.clock = Path(conf or CONF), clock
+        self.devices_path = Path(state or STATE) / "devices.json"
 
     def _read(self, name):
         try:
@@ -371,28 +391,70 @@ class Gate:
         # Tied to the stored password record, so changing the password signs everyone out.
         return hashlib.sha256(self._read("session-key") + b"|" + self._read("gate-password")).digest()
 
-    def token(self):
-        expires = str(int(self.clock()) + SESSION_SECONDS)
-        sig = hmac.new(self._key(), expires.encode(), hashlib.sha256).digest()
-        return f"{expires}.{b64e(sig)}"
+    def _sign(self, text):
+        return b64e(hmac.new(self._key(), text.encode(), hashlib.sha256).digest())
 
-    def valid(self, token):
+    def devices(self):
+        try:
+            data = json.loads(self.devices_path.read_text(encoding="utf-8"))
+            return data if isinstance(data, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    def _mutate(self, change):
+        self.devices_path.parent.mkdir(parents=True, exist_ok=True)
+        with open(self.devices_path.parent / ".lock", "a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            data = self.devices()
+            result = change(data)
+            write_json(self.devices_path, data)
+        return result
+
+    def add_device(self, name, device):
+        def change(data):
+            device_id = b64e(os.urandom(9))
+            data[device_id] = {"name": name, "device": device, "created": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")}
+            return device_id
+        return self._mutate(change)
+
+    def revoke(self, device_id):
+        def change(data):
+            entry = data.get(device_id)
+            if entry:
+                entry["revoked"] = True
+            return bool(entry)
+        return self._mutate(change)
+
+    def pending_token(self):
+        expires = str(int(self.clock()) + PENDING_SECONDS)
+        return f"{expires}.{self._sign('pending.' + expires)}"
+
+    def pending_valid(self, token):
         if not self.enabled() or not isinstance(token, str) or token.count(".") != 1:
             return False
         expires, sig = token.split(".")
-        if not expires.isdigit() or int(expires) < self.clock():
+        return expires.isdigit() and int(expires) >= self.clock() and hmac.compare_digest(self._sign("pending." + expires), sig)
+
+    def token(self, device_id):
+        expires = str(int(self.clock()) + SESSION_SECONDS)
+        return f"{device_id}.{expires}.{self._sign(f'{device_id}.{expires}')}"
+
+    def valid(self, token):
+        if not self.enabled() or not isinstance(token, str) or token.count(".") != 2:
             return False
-        want = hmac.new(self._key(), expires.encode(), hashlib.sha256).digest()
-        try:
-            return hmac.compare_digest(want, b64d(sig))
-        except (ValueError, TypeError):
+        device_id, expires, sig = token.split(".")
+        if not DEVICE_ID.fullmatch(device_id) or not expires.isdigit() or int(expires) < self.clock():
             return False
+        if not hmac.compare_digest(self._sign(f"{device_id}.{expires}"), sig):
+            return False
+        entry = self.devices().get(device_id)
+        return bool(entry) and not entry.get("revoked")
 
 
-def cookie_value(header):
+def cookie_value(header, wanted=COOKIE):
     for part in (header or "").split(";"):
         name, _, value = part.strip().partition("=")
-        if name == COOKIE:
+        if name == wanted:
             return value
     return ""
 
@@ -432,7 +494,7 @@ def set_password_cli(conf=None):
 class Api:
     def __init__(self, store, key, code, sender=deliver, services=load_services, clock=time.time, gate=None):
         self.store, self.key, self.code = store, key, code
-        self.gate = gate or Gate(clock=clock)
+        self.gate = gate or Gate(clock=clock, state=self.store.folder)
         self.sender, self.services, self.clock = sender, services, clock
         self.lock = threading.Lock()
         self.hits, self.misses, self.tests = {}, {}, {}
@@ -498,12 +560,15 @@ class Api:
                 where = "/login.html" + (f"?next={urllib.parse.quote(back, safe='/?&=%')}" if back else "")
                 return 302, {}, {"Location": where}
             return 401, {"error": "Sign in first."}, {}
-        if path not in ("/auth/login", "/auth/logout"):
+        if path not in ("/auth/login", "/auth/logout", "/auth/device"):
             return 404, {"error": "Not found."}, {}
         if method != "POST":
             return 405, {"error": "Use POST."}, {}
         if path == "/auth/logout":
-            return 200, {"ok": True}, {"Set-Cookie": f"{COOKIE}=; Max-Age=0; Path=/; Secure; HttpOnly; SameSite=Lax"}
+            return 200, {"ok": True}, {"Set-Cookie": [f"{COOKIE}=; Max-Age=0; Path=/; Secure; HttpOnly; SameSite=Lax",
+                                                      f"{PENDING_COOKIE}=; Max-Age=0; Path=/auth; Secure; HttpOnly; SameSite=Lax"]}
+        if path == "/auth/device":
+            return self._device(body, ip, headers)
         if self._busy(ip):
             return 429, {"error": "Too many tries. Wait a minute and try again."}, {}
         if self._locked_out(ip):
@@ -520,8 +585,52 @@ class Api:
         if not self.gate.check_password(given):
             self._miss(ip)
             return 403, {"error": "That password is not right."}, {}
-        cookie = f"{COOKIE}={self.gate.token()}; Max-Age={SESSION_SECONDS}; Path=/; Secure; HttpOnly; SameSite=Lax"
-        return 200, {"ok": True}, {"Set-Cookie": cookie}
+        # The right password only opens the next step: naming this device. No session yet.
+        cookie = f"{PENDING_COOKIE}={self.gate.pending_token()}; Max-Age={PENDING_SECONDS}; Path=/auth; Secure; HttpOnly; SameSite=Lax"
+        return 200, {"ok": True, "next": "device"}, {"Set-Cookie": cookie}
+
+    def _device(self, body, ip, headers):
+        """Second step of signing in: who is this, and which device. Needs the pending cookie from a right password."""
+        if self._busy(ip):
+            return 429, {"error": "Too many tries. Wait a minute and try again."}, {}
+        if not self.gate.pending_valid(cookie_value(headers.get("Cookie"), PENDING_COOKIE)):
+            return 401, {"error": "That took too long. Type the password again."}, {}
+        try:
+            doc = json.loads(body)
+            name, device = doc.get("name"), doc.get("device")
+        except (ValueError, UnicodeDecodeError, AttributeError):
+            name = device = None
+        if not isinstance(name, str) or not isinstance(device, str):
+            return 400, {"error": "Type your first name and a name for this device."}, {}
+        name, device = " ".join(name.split()), " ".join(device.split())
+        if not DEVICE_LABEL.fullmatch(name):
+            return 400, {"error": "Use your first name: letters, numbers and simple punctuation, up to 30 characters."}, {}
+        if not DEVICE_LABEL.fullmatch(device):
+            return 400, {"error": "Name this device, such as Maria's phone: up to 30 characters."}, {}
+        device_id = self.gate.add_device(name, device)
+        self._tell_admins({"title": "New device signed in", "body": f"{name}: {device}", "tag": "new-device", "url": "./"})
+        cookie = f"{COOKIE}={self.gate.token(device_id)}; Max-Age={SESSION_SECONDS}; Path=/; Secure; HttpOnly; SameSite=Lax"
+        clear = f"{PENDING_COOKIE}=; Max-Age=0; Path=/auth; Secure; HttpOnly; SameSite=Lax"
+        return 200, {"ok": True}, {"Set-Cookie": [cookie, clear]}
+
+    def _tell_admins(self, payload):
+        """Push one notification to every device flagged admin. Returns how many it reached."""
+        delivered, gone = 0, []
+        for sid, sub in self.store.read()["subs"].items():
+            if not sub.get("admin"):
+                continue
+            try:
+                self.sender(sub, payload, self.key)
+                delivered += 1
+            except Gone:
+                gone.append(sid)
+            except DeliveryError:
+                pass
+        if gone:
+            with self.store.transaction() as data:
+                for sid in gone:
+                    data["subs"].pop(sid, None)
+        return delivered
 
     def _known(self):
         ids = set(self.services())
@@ -627,21 +736,7 @@ class Api:
                 handle.write(json.dumps(entry) + "\n")
         body = f"{HELP_KINDS[kind]}" + (f" ({who})" if who else "") + (f": {message[:120]}" if message else "") + (f" | Reach: {contact}" if contact else "")
         payload = {"title": f"Help with {names[app]['name']}", "body": body, "tag": f"help-{app}", "url": "./"}
-        delivered, gone = 0, []
-        for sid, sub in self.store.read()["subs"].items():
-            if not sub.get("admin"):
-                continue
-            try:
-                self.sender(sub, payload, self.key)
-                delivered += 1
-            except Gone:
-                gone.append(sid)
-            except DeliveryError:
-                pass
-        if gone:
-            with self.store.transaction() as data:
-                for sid in gone:
-                    data["subs"].pop(sid, None)
+        delivered = self._tell_admins(payload)
         return 200, {"ok": True, "delivered": delivered}
 
     def unsubscribe(self, doc, ip):
@@ -802,7 +897,8 @@ def make_handler(api):
             raw = json.dumps(doc).encode()
             self.send_response(status)
             for name, value in (extra or {}).items():
-                self.send_header(name, value)
+                for each in (value if isinstance(value, list) else [value]):
+                    self.send_header(name, each)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(raw)))
             self.send_header("Cache-Control", "no-store")
@@ -856,13 +952,46 @@ def serve():
     return 0
 
 
+def announce(kind, title, body, store=None, sender=deliver, key=None, now=None):
+    """Send a message from the admin to every device that opted in to this kind. Devices in quiet hours are skipped,
+    because a message from the admin is not urgent and is not held. Returns (sent, skipped for quiet hours, expired)."""
+    if kind not in NOTICE_CHOICES:
+        raise Invalid("Kind must be one of: " + ", ".join(NOTICE_CHOICES))
+    store = store or Store(STATE)
+    key = key or load_key()
+    now = now or dt.datetime.now(dt.timezone.utc)
+    payload = {"title": title[:80], "body": body[:200], "tag": f"notice-{kind}", "url": "./"}
+    sent = quiet_skipped = 0
+    gone = []
+    for sid, sub in store.read()["subs"].items():
+        prefs = sub.get("prefs") or {}
+        if kind not in (prefs.get("notices") or []):
+            continue
+        if in_quiet(prefs.get("quiet"), now):
+            quiet_skipped += 1
+            continue
+        try:
+            sender(sub, payload, key)
+            sent += 1
+        except Gone:
+            gone.append(sid)
+        except DeliveryError:
+            pass
+    if gone:
+        with store.transaction() as data:
+            for sid in gone:
+                data["subs"].pop(sid, None)
+    return sent, quiet_skipped, len(gone)
+
+
 def describe(sub):
     prefs = sub["prefs"]
     quiet = prefs.get("quiet")
     services = "all" if prefs["services"] == "all" else ",".join(prefs["services"])
     hours = f"quiet {quiet['start']}-{quiet['end']} {quiet['tz']}" if quiet else "no quiet hours"
     role = "ADMIN | " if sub.get("admin") else ""
-    return f"{role}{prefs.get('label') or '(no name)'} | {','.join(prefs['states'])} | {services} | {hours}"
+    notices = f" | notices: {','.join(prefs['notices'])}" if prefs.get("notices") else ""
+    return f"{role}{prefs.get('label') or '(no name)'} | {','.join(prefs['states']) or 'no status alerts'} | {services} | {hours}{notices}"
 
 
 def main(argv=None):
@@ -906,6 +1035,23 @@ def main(argv=None):
             reach = f"  [reach: {item['contact']}]" if item.get("contact") else ""
             print(f"{item['when'][:16].replace('T', ' ')}Z  {item['app']}  {HELP_KINDS.get(item['kind'], item['kind'])}{who}  {item['message']}{reach}")
         print(f"{len(lines)} message(s)")
+    elif command == "announce" and len(argv) == 4:
+        try:
+            sent, quiet, gone = announce(argv[1], argv[2], argv[3])
+        except Invalid as error:
+            print(error, file=sys.stderr)
+            return 2
+        print(f"sent to {sent} device(s); {quiet} skipped for quiet hours; {gone} expired")
+    elif command == "devices":
+        found = Gate().devices()
+        for did, d in sorted(found.items(), key=lambda kv: kv[1].get("created", "")):
+            flag = "  REVOKED" if d.get("revoked") else ""
+            print(f"{did}  {d.get('created', '')[:10]}  {d.get('name', '')} / {d.get('device', '')}{flag}")
+        print(f"{len(found)} device(s)")
+    elif command == "revoke" and len(argv) == 2:
+        done = Gate().revoke(argv[1])
+        print("revoked: that device must sign in again" if done else "no such id")
+        return 0 if done else 1
     elif command == "remove" and len(argv) == 2:
         with Store(STATE).transaction() as data:
             removed = data["subs"].pop(argv[1], None)

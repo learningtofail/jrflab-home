@@ -26,9 +26,10 @@ form.addEventListener("submit", async (event) => {
       note.dataset.kind = "error";
       note.textContent = doc.error || "That did not work. Try again.";
       form.elements.password.select();
+    } else if (doc.next === "device") {
+      showDeviceStep();
+      return;
     } else {
-      note.dataset.kind = "ok";
-      note.textContent = "Signed in.";
       location.replace(target());
       return;
     }
@@ -37,4 +38,58 @@ form.addEventListener("submit", async (event) => {
     note.textContent = "Cannot reach the home server. Check your connection and try again.";
   }
   send.disabled = false;
+});
+
+// Step two: the right password only opens this step. Naming the device is what finishes signing in.
+const deviceForm = document.getElementById("device-form");
+const deviceNote = document.getElementById("device-note");
+const deviceSend = document.getElementById("device-send");
+
+const guessDevice = () => {
+  const ua = navigator.userAgent || "";
+  if (/iPhone/.test(ua)) return "iPhone";
+  if (/iPad/.test(ua)) return "iPad";
+  if (/Android/.test(ua)) return /Mobile/.test(ua) ? "Android phone" : "Android tablet";
+  if (/Windows/.test(ua)) return "Windows PC";
+  if (/Macintosh/.test(ua)) return "Mac";
+  if (/Linux/.test(ua)) return "Linux PC";
+  return "";
+};
+
+function showDeviceStep() {
+  form.hidden = true;
+  document.querySelector(".login-page h1").textContent = "One more step";
+  document.querySelector(".login-page > p").hidden = true;
+  deviceForm.hidden = false;
+  deviceForm.elements.device.value = guessDevice();
+  deviceForm.elements.name.focus();
+}
+
+deviceForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  deviceSend.disabled = true;
+  deviceNote.textContent = "";
+  try {
+    const reply = await fetch("auth/device", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: deviceForm.elements.name.value, device: deviceForm.elements.device.value }),
+    });
+    let doc = {};
+    try { doc = await reply.json(); } catch { /* handled below */ }
+    if (reply.ok) {
+      location.replace(target());
+      return;
+    }
+    deviceNote.dataset.kind = "error";
+    deviceNote.textContent = doc.error || "That did not work. Try again.";
+    if (reply.status === 401) {          // the password step timed out: start again
+      form.hidden = false; deviceForm.hidden = true;
+      document.querySelector(".login-page h1").textContent = "Family sign-in";
+      document.querySelector(".login-page > p").hidden = false;
+    }
+  } catch {
+    deviceNote.dataset.kind = "error";
+    deviceNote.textContent = "Cannot reach the home server. Check your connection and try again.";
+  }
+  deviceSend.disabled = false;
 });

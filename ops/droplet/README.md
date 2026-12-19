@@ -90,9 +90,26 @@ Limits: 300 characters, 3 messages per address per hour, 30 per day in total. If
     sudo sh ops/droplet/enable-gate.sh --password   change the password only (signs everyone out)
     sudo sh ops/droplet/enable-gate.sh --off        turn it off
 
-People type one shared password into a normal form on the site (`login.html`), not a browser popup. The password is typed on the droplet terminal, hidden, and only a salted scrypt hash is stored (`/etc/dvara-push/gate-password`). Signing in sets a signed cookie (`home_session`: Secure, HttpOnly, SameSite=Lax, 30 days). Caddy asks the push service to check the cookie (`forward_auth`) before serving any page; signed-out page requests are redirected to the sign-in form and data requests get 401. Five wrong passwords from one address lock it out for ten minutes. Changing the password signs everyone out. Run `install-push.sh` first so `home-push` knows `set-password`.
+People type one shared password into a normal form on the site (`login.html`), not a browser popup. The password is typed on the droplet terminal, hidden, and only a salted scrypt hash is stored (`/etc/dvara-push/gate-password`). The right password only opens a short second step, "Who is this?": the person types their first name and a name for the device (the page suggests one, such as Android phone). That step records the device in `/var/lib/dvara-push/devices.json` (name, device, date, never in a page or the repository), pushes "New device signed in" to the admin's devices, and then sets a signed cookie (`home_session`: Secure, HttpOnly, SameSite=Lax, 30 days) that carries the device id. The admin can list and cut off devices:
+
+    sudo home-push devices            list name, device, date
+    sudo home-push revoke ID          that device must sign in again
+
+The naming step is a record, not a check of identity: anyone with the password can type any name. Changing the password or running this change for the first time signs everyone out once.
+
+ Caddy asks the push service to check the cookie (`forward_auth`) before serving any page; signed-out page requests are redirected to the sign-in form and data requests get 401. Five wrong passwords from one address lock it out for ten minutes. Changing the password signs everyone out. Run `install-push.sh` first so `home-push` knows `set-password`.
 
 Left open on purpose: the sign-in page and what it needs to draw, `manifest.json`, `sw.js`, `pwa/`, and the alerts calls that have their own code. The service worker never keeps a redirected response, so the sign-in page is never cached as the home page. The Caddyfile is backed up first, validated, and restored if Caddy refuses it. Running the script also removes the older popup-password block.
+
+## Notices from the admin
+
+On the Get alerts page each device can also choose Service updates, Software updates and Other messages from the admin (all off until chosen; a device may take only these and no up/down alerts). Send one by hand:
+
+    sudo home-push announce service "Planned maintenance" "Music will be offline Sunday 2am to 3am."
+    sudo home-push announce software "Jellyfin updated" "New version installed. Nothing for you to do."
+    sudo home-push announce other "Reminder" "Please update the phone apps."
+
+It reaches only the devices that chose that kind and prints how many. Devices in quiet hours are skipped, not held. Titles are cut at 80 characters and messages at 200. Nothing is sent automatically.
 
 ## Push key (health checker to droplet)
 

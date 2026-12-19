@@ -289,6 +289,10 @@ class BuildTest(unittest.TestCase):
         self.assertNotIn('name="problems" value="problems" checked', page)
         self.assertRegex(page, r'value="problems">')   # Having problems is not ticked by default
         self.assertIn('href="alerts.html"', (out / "index.html").read_text())
+        self.assertIn(">Get alerts</a>", (out / "index.html").read_text())
+        for kind in ("service", "software", "other"):
+            self.assertIn(f'name="notice" value="{kind}"><', page)
+            self.assertNotIn(f'name="notice" value="{kind}" checked', page)    # opt-in
         listed = json.loads((out / "services.json").read_text())["services"]
         self.assertIn("jellyfin", [s["id"] for s in listed])
         for s in listed:

@@ -445,6 +445,57 @@ class NotifyTest(Fixture):
         self.assertEqual(left, ["fine", "flaky"])
 
 
+class NoticeTest(Fixture):
+    def add_notices(self, endpoint, notices, states=("down",), quiet=None):
+        _, auth, sub = device(endpoint)
+        prefs = {"states": list(states), "notices": list(notices), "services": "all", "quiet": quiet, "label": ""}
+        status, doc = self.post("/push/subscribe", {"code": "maple tree", "subscription": sub, "prefs": prefs})
+        self.assertEqual(status, 200, doc)
+        return doc
+
+    def test_notices_are_opt_in_and_a_device_may_want_only_notices(self):
+        doc = self.add_notices("https://fcm.googleapis.com/fcm/send/a", ["software"], states=())
+        self.assertEqual(doc["prefs"]["notices"], ["software"])
+        self.assertEqual(doc["prefs"]["states"], [])
+        self.assertEqual(push.check_prefs({"states": ["down"], "services": "all"})["notices"], [])   # none unless chosen
+
+    def test_a_device_with_nothing_chosen_or_an_unknown_kind_is_refused(self):
+        for raw in ({"states": [], "notices": [], "services": "all"}, {"states": ["down"], "notices": ["spam"], "services": "all"},
+                    {"states": ["down"], "notices": "software", "services": "all"}):
+            with self.assertRaises(push.Invalid):
+                push.check_prefs(raw)
+
+    def announce(self, kind, **kw):
+        return push.announce(kind, "Title", "Body text", store=self.store, sender=self.sender, key=self.key, **kw)
+
+    def test_announce_reaches_only_devices_that_chose_that_kind(self):
+        self.add_notices("https://fcm.googleapis.com/fcm/send/a", ["service", "software"])
+        self.add_notices("https://fcm.googleapis.com/fcm/send/b", ["other"])
+        self.add_notices("https://fcm.googleapis.com/fcm/send/c", [])
+        self.assertEqual(self.announce("software")[0], 1)
+        self.assertEqual([s[0] for s in self.sent], ["https://fcm.googleapis.com/fcm/send/a"])
+        self.assertEqual(self.sent[0][1]["title"], "Title")
+        self.assertEqual(self.announce("other")[0], 1)
+        with self.assertRaises(push.Invalid):
+            self.announce("everything")
+
+    def test_announce_skips_quiet_hours_and_drops_expired_devices(self):
+        quiet = {"start": "22:00", "end": "07:00", "tz": "UTC"}
+        self.add_notices("https://fcm.googleapis.com/fcm/send/a", ["other"], quiet=quiet)
+        self.add_notices("https://fcm.googleapis.com/fcm/send/b", ["other"])
+        night = dt.datetime(2026, 12, 18, 23, 0, tzinfo=dt.timezone.utc)
+        self.assertEqual(self.announce("other", now=night), (1, 1, 0))
+        self.fail["https://fcm.googleapis.com/fcm/send/b"] = push.Gone("gone")
+        self.assertEqual(self.announce("other", now=night.replace(hour=12)), (1, 0, 1))
+        self.assertEqual(len(self.store.read()["subs"]), 1)
+
+    def test_describe_lists_notices(self):
+        self.add_notices("https://fcm.googleapis.com/fcm/send/a", ["service"], states=())
+        sub = next(iter(self.store.read()["subs"].values()))
+        self.assertIn("notices: service", push.describe(sub))
+        self.assertIn("no status alerts", push.describe(sub))
+
+
 class HelpTest(Fixture):
     GOOD = {"app": "jellyfin", "kind": "wont_open", "message": "Spins forever", "name": "Sam"}
 
@@ -532,7 +583,7 @@ class GateTest(Fixture):
         self.conf.mkdir()
         self.set_password(self.PASSWORD)
         (self.conf / "session-key").write_text(push.b64e(os.urandom(32)) + "\n")
-        self.gate = push.Gate(self.conf, clock=lambda: self.clock[0])
+        self.gate = push.Gate(self.conf, clock=lambda: self.clock[0], state=self.store.folder)
         self.api = push.Api(self.store, self.key, "maple tree", sender=self.sender, clock=lambda: self.clock[0], gate=self.gate)
 
     def set_password(self, password):
@@ -541,22 +592,70 @@ class GateTest(Fixture):
     def login(self, password, ip="1.2.3.4"):
         return self.api.auth("POST", "/auth/login", json.dumps({"password": password}).encode(), ip, {})
 
+    def device(self, pending, name="Maria", device="Maria's phone", ip="1.2.3.4"):
+        body = json.dumps({"name": name, "device": device}).encode()
+        return self.api.auth("POST", "/auth/device", body, ip, {"Cookie": pending} if pending is not None else {})
+
+    def sign_in(self, **kwargs):
+        """Password, then naming the device. Returns the session cookie as name=value."""
+        status, doc, headers = self.login(self.PASSWORD)
+        self.assertEqual((status, doc.get("next")), (200, "device"))
+        status, doc, headers = self.device(self.cookie_of(headers["Set-Cookie"]), **kwargs)
+        self.assertEqual(status, 200, doc)
+        return self.cookie_of(headers["Set-Cookie"])
+
     def check(self, cookie=None, accept="text/html", method="GET", uri="/fix.html?app=seerr"):
         headers = {"Accept": accept, "X-Forwarded-Method": method, "X-Forwarded-Uri": uri}
         if cookie is not None:
             headers["Cookie"] = cookie
         return self.api.auth("GET", "/auth/check", b"", "1.2.3.4", headers)
 
-    def cookie_of(self, headers):
-        return headers["Set-Cookie"].split(";", 1)[0]
+    def cookie_of(self, set_cookie):
+        """The session cookie from a Set-Cookie header value or list (the one that is not being cleared)."""
+        for each in ([set_cookie] if isinstance(set_cookie, str) else set_cookie):
+            if "Max-Age=0" not in each:
+                return each.split(";", 1)[0]
+        raise AssertionError("no cookie set")
 
-    def test_right_password_sets_a_secure_http_only_cookie_that_checks_out(self):
+    def test_right_password_alone_gives_no_session_only_the_naming_step(self):
         status, doc, headers = self.login(self.PASSWORD)
-        self.assertEqual(status, 200)
+        self.assertEqual((status, doc["next"]), (200, "device"))
         flags = headers["Set-Cookie"]
-        for needed in ("HttpOnly", "Secure", "SameSite=Lax", "Path=/", f"Max-Age={push.SESSION_SECONDS}"):
+        self.assertTrue(flags.startswith(push.PENDING_COOKIE + "="))
+        for needed in ("HttpOnly", "Secure", "SameSite=Lax", "Path=/auth", f"Max-Age={push.PENDING_SECONDS}"):
             self.assertIn(needed, flags)
-        self.assertEqual(self.check(self.cookie_of(headers))[0], 200)
+        self.assertEqual(self.check(self.cookie_of(flags))[0], 302)      # the pending cookie opens nothing
+
+    def test_naming_the_device_issues_the_session_and_records_it(self):
+        cookie = self.sign_in(name="Maria", device="Maria's phone")
+        self.assertEqual(self.check(cookie)[0], 200)
+        entries = list(self.gate.devices().values())
+        self.assertEqual([(d["name"], d["device"]) for d in entries], [("Maria", "Maria's phone")])
+        status, doc, headers = self.login(self.PASSWORD)
+        _, _, session = self.device(self.cookie_of(headers["Set-Cookie"]))
+        for needed in ("HttpOnly", "Secure", "SameSite=Lax", "Path=/", f"Max-Age={push.SESSION_SECONDS}"):
+            self.assertIn(needed, session["Set-Cookie"][0])
+        self.assertIn("Max-Age=0", session["Set-Cookie"][1])             # the pending cookie is cleared
+
+    def test_device_step_needs_the_pending_cookie_and_valid_names(self):
+        self.assertEqual(self.device(None)[0], 401)
+        self.assertEqual(self.device("home_pending=1.AAAA")[0], 401)
+        pending = self.cookie_of(self.login(self.PASSWORD)[2]["Set-Cookie"])
+        for name, device in (("", "Phone"), ("Maria", ""), ("<b>", "Phone"), ("Maria", "x" * 31), ("  ", "Phone")):
+            self.assertEqual(self.device(pending, name=name, device=device)[0], 400, (name, device))
+        self.assertEqual(self.api.auth("POST", "/auth/device", b"nope", "1.2.3.4", {"Cookie": pending})[0], 400)
+        self.assertEqual(self.gate.devices(), {})
+        self.clock[0] += push.PENDING_SECONDS + 1
+        self.assertEqual(self.device(pending)[0], 401)                    # the naming step times out
+
+    def test_a_new_device_is_pushed_to_the_admin(self):
+        with self.store.transaction() as data:
+            data["subs"]["abc"] = {"endpoint": "https://push.example/a", "admin": True, "p256dh": "x", "auth": "y"}
+        self.sent.clear()
+        self.sign_in(name="Maria", device="Maria's phone")
+        self.assertEqual(len(self.sent), 1)
+        self.assertEqual(self.sent[0][1]["title"], "New device signed in")
+        self.assertIn("Maria", self.sent[0][1]["body"])
 
     def test_wrong_password_is_refused_and_locks_out_after_five(self):
         for _ in range(5):
@@ -580,32 +679,43 @@ class GateTest(Fixture):
             self.assertEqual(self.check(uri=bad)[2]["Location"], "/login.html", bad)
 
     def test_tampered_expired_or_foreign_cookies_do_not_pass(self):
-        cookie = self.cookie_of(self.login(self.PASSWORD)[2])
+        cookie = self.sign_in()
         name, token = cookie.split("=", 1)
-        expires, sig = token.split(".")
-        for bad in (f"{name}={int(expires) + 99}.{sig}", f"{name}={expires}.{sig[:-2]}AA", f"{name}=", f"{name}=abc", "other=" + token, ""):
+        device_id, expires, sig = token.split(".")
+        for bad in (f"{name}={device_id}.{int(expires) + 99}.{sig}", f"{name}={device_id}.{expires}.{sig[:-2]}AA",
+                    f"{name}=other123.{expires}.{sig}", f"{name}={expires}.{sig}", f"{name}=", f"{name}=abc", "other=" + token, ""):
             self.assertEqual(self.check(bad)[0], 302, bad)
         self.clock[0] += push.SESSION_SECONDS + 1
         self.assertEqual(self.check(cookie)[0], 302)
 
+    def test_revoking_a_device_cuts_only_that_device_off(self):
+        first = self.sign_in(device="Phone")
+        second = self.sign_in(device="Laptop")
+        ids = {d["device"]: i for i, d in self.gate.devices().items()}
+        self.assertTrue(self.gate.revoke(ids["Phone"]))
+        self.assertEqual(self.check(first)[0], 302)
+        self.assertEqual(self.check(second)[0], 200)
+        self.assertFalse(self.gate.revoke("nosuchid"))
+
     def test_changing_the_password_signs_everyone_out(self):
-        cookie = self.cookie_of(self.login(self.PASSWORD)[2])
+        cookie = self.sign_in()
         self.assertEqual(self.check(cookie)[0], 200)
         self.set_password("a different password")
         self.assertEqual(self.check(cookie)[0], 302)
         self.assertEqual(self.login(self.PASSWORD)[0], 403)
         self.assertEqual(self.login("a different password")[0], 200)
 
-    def test_cookie_is_found_among_other_cookies_and_logout_clears_it(self):
-        cookie = self.cookie_of(self.login(self.PASSWORD)[2])
+    def test_cookie_is_found_among_other_cookies_and_logout_clears_both(self):
+        cookie = self.sign_in()
         self.assertEqual(self.check(f"theme=dark; {cookie}; x=1")[0], 200)
         status, _, headers = self.api.auth("POST", "/auth/logout", b"", "1.2.3.4", {})
         self.assertEqual(status, 200)
-        self.assertIn("Max-Age=0", headers["Set-Cookie"])
+        self.assertEqual(len(headers["Set-Cookie"]), 2)
+        self.assertTrue(all("Max-Age=0" in c for c in headers["Set-Cookie"]))
 
     def test_nothing_passes_when_the_sign_in_is_not_set_up(self):
         (self.conf / "gate-password").unlink()
-        self.assertEqual(self.check(self.cookie_of({"Set-Cookie": "home_session=1.AAAA"}))[0], 302)
+        self.assertEqual(self.check("home_session=abcdefgh.1.AAAA")[0], 302)
         self.assertEqual(self.login("anything at all")[0], 404)
 
     def test_bad_requests(self):
